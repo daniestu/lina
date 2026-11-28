@@ -838,6 +838,31 @@ def _probar(frases):
         print((T("✔ ACTIVA ") if ok else T("✘ no activa")) + f"  «{f}»" + (T("  → orden: «{resto}»", resto=resto) if ok and resto else (T("  → esperaría tu orden") if ok else "")))
 
 
+ARCHIVO_NIVEL = RUT.ESTADO / "nivel_voz.json"     # lo último que midió  lina manos-libres nivel  (solo dos números y el día)
+
+
+def guardar_nivel(voz, ruido, archivo=None):
+    """Guarda el nivel de tu voz (p90 de los bloques de 30 ms) y el del ruido de fondo (p95), para que  lina probar-voz oye  mezcle a tu altura.
+    Nunca el audio."""
+    import json
+    archivo = Path(archivo or ARCHIVO_NIVEL)
+    try:
+        archivo.parent.mkdir(parents=True, exist_ok=True)
+        archivo.write_text(json.dumps({"dia": time.strftime("%Y-%m-%d"), "voz": round(float(voz), 4), "ruido": round(float(ruido), 4)}), encoding="utf-8")
+    except OSError:
+        pass
+
+
+def leer_nivel(archivo=None):
+    """{dia, voz, ruido} de lo último que midió  lina manos-libres nivel, o None."""
+    import json
+    try:
+        d = json.loads(Path(archivo or ARCHIVO_NIVEL).read_text(encoding="utf-8"))
+        return d if float(d.get("voz", 0)) > 0 and float(d.get("ruido", -1)) >= 0 else None
+    except (OSError, ValueError, TypeError, AttributeError):
+        return None
+
+
 def _nivel():
     import sounddevice as sd
     print(T("Quédate en silencio 3 segundos…"))
@@ -854,6 +879,7 @@ def _nivel():
     r, v = niveles(ruido), niveles(voz)
     suelo, habla = float(np.percentile(r, 95)), float(np.percentile(v, 90))
     print(T("Ruido de fondo (casi el máximo): {suelo:.4f} · tu voz: {habla:.4f}", suelo=suelo, habla=habla))
+    guardar_nivel(habla, suelo)
     if habla < suelo * 2.5:
         print(T("Tu voz apenas se distingue del ruido: acércate al micrófono o súbele la ganancia en los ajustes de sonido."))
         return
