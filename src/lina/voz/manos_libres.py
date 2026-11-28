@@ -172,6 +172,14 @@ class Config:
 # ----------------------------------------------------------------------------------------------------------------------
 # Entender la palabra de activación
 # ----------------------------------------------------------------------------------------------------------------------
+def opciones_whisper(nombre, pista, maximo):
+    """Las opciones de Whisper para oír si te dirigen la palabra: rápido (sin búsqueda en haz) y con el nombre como pista. Las usan el manos libres de
+    verdad (asistente.transcribir_activacion) y el banco `lina probar-voz oye`, para que el banco mida lo mismo que oye Lina."""
+    from lina.nucleo import idioma as IDI
+    nombre = str(nombre or "lina").capitalize()
+    return {"language": IDI.actual(), "vad_filter": True, "beam_size": 1, "initial_prompt": f"Oye {nombre}. Escucha {nombre}. {pista}"[:maximo]}
+
+
 def normalizar(s):
     s = unicodedata.normalize("NFD", str(s).lower())
     s = "".join(c for c in s if unicodedata.category(c) != "Mn" or c == "̃")   # sin tildes (la ñ se conserva hasta la fonética)

@@ -949,10 +949,9 @@ class Asistente(TareaActual, MixinOrganizacion, MixinPantalla, MixinAjustes, Mix
     # --- Manos libres («Oye Lina») ---
     def transcribir_activacion(self, audio):
         """Whisper para escuchar si te dirigen la palabra: rápido (sin búsqueda en haz) y con el nombre como pista."""
-        nombre = self.manos_libres.cfg.nombre.capitalize() if self.manos_libres else "Lina"
+        nombre = self.manos_libres.cfg.nombre if self.manos_libres else "lina"
         with self.cerrojo_whisper:
-            return self._whisper_texto(audio, language=IDI.actual(), vad_filter=True, beam_size=1,
-                                       initial_prompt=f"Oye {nombre}. Escucha {nombre}. {prompt_whisper()}"[:PROMPT_WHISPER_CARACTERES])
+            return self._whisper_texto(audio, **ML.opciones_whisper(nombre, prompt_whisper(), PROMPT_WHISPER_CARACTERES))
 
     def _whisper_texto(self, audio, **opciones):
         """Whisper de audio a texto (con el cerrojo ya cogido). Si la tarjeta no puede porque le falta una librería de NVIDIA, pasa una vez a la CPU

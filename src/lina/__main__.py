@@ -28,7 +28,7 @@ AYUDA = N_("""Lina {version}: asistente de voz para el escritorio Linux.
   lina fuentes [añadir "TEMA" WEB|quitar ID|todas]   las webs que eliges para cada tema (de momento solo se guardan)
   lina recetas [probar F|borrar ID]   lo que Lina ha aprendido a hacer y repite sin llamar a la IA; «probar» dice qué haría con una frase
   lina musica ORDEN          controla la música que pone Lina con mpv: poner "Queen" · pausar · reanudar · siguiente · anterior · detener
-  lina probar-voz [--completo|mas|grande|silencio]  graba unas frases tuyas y mide qué Whisper te entiende mejor (motor, modelo, CPU o tarjeta gráfica); «mas» mide ayudas sin VRAM y Ollama, «grande» lo hace con ~95 frases tuyas, «silencio» si el fin de frase por silencio del atajo cortaría alguna; no cambia nada
+  lina probar-voz [--completo|mas|grande|silencio|oye]  graba unas frases tuyas y mide qué Whisper te entiende mejor (motor, modelo, CPU o tarjeta gráfica); «mas» mide ayudas sin VRAM y Ollama, «grande» lo hace con ~95 frases tuyas, «silencio» si el fin de frase por silencio del atajo cortaría alguna, «oye» cuántas veces no se entera de «Oye Lina» con música o ruido (con voces de Piper, nunca la tuya); no cambia nada
   lina probar-ponme [N]                 pasa una tanda de «ponme el partido / el capítulo…» por tu Lina sin abrir nada y mide si acierta, cuánto tarda y cuántas páginas abre
   lina avisos                qué avisos de disco, batería y actualizaciones tienes encendidos y qué dirían ahora
   lina probar-ia [N] [--grabar]         pasa una tanda de frases por tu Lina sin ejecutar nada y comprueba qué herramientas elige el modelo; --comparar enfrenta pasadas
