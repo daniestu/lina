@@ -13,6 +13,8 @@
 | 8 | Internacionalización: idioma configurable, textos y reglas por idioma *(hecha: capa de idioma, voces y Whisper por idioma y primer inglés experimental; el texto de terminal, las reglas y el manos libres ya están en inglés; falta probarlo con voz real y que lo revise alguien nativo; [detalles](idiomas.md))* |
 | 9 | Documentación y publicación: README, guía de uso, licencias, paquete AUR, versión `v0.1.0-beta` *(hecha: `v0.1.0-beta` publicada; [pasos](publicacion.md))* |
 | 10 | Beta cerrada *(en curso)* |
-| 11–15 | Mejoras tras la beta: medir tiempos, camino rápido sin IA, memoria de preferencias, Bluetooth y juegos, GPU *([plan](plan-mejoras.md); la 11, medir, está hecha)* |
+| 11–15 | Mejoras tras la beta: medir tiempos, camino rápido sin IA, memoria de preferencias, Bluetooth y juegos, GPU *(hechas, [plan](plan-mejoras.md); de la 12b a la 15 falta probarlas en el equipo del mantenedor)* |
+| 16 | Encargar trabajos de programación a un agente externo por MCP *(sin empezar; en el plan, apagado de fábrica y con confirmación)* |
+| 17 | Revisión de octubre de 2026: seguridad, latencia y voz, autonomía y mantenimiento *(en curso; el estado de cada punto está en el [plan](plan-mejoras.md))* |
 
 En paralelo, el motor de voz será intercambiable: Piper en local por defecto, con Kokoro y otros como opciones.

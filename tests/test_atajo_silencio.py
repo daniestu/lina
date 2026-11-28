@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (C) 2026 Lina contributors
-"""V3b: fin de frase por silencio con el atajo (activacion.fin_por_silencio). Apagado, todo como siempre (doble pulsación). Activo: termina sola al quedarte
+"""V3b: fin de frase por silencio con el atajo (activacion.fin_por_silencio, encendido de fábrica). Apagado: doble pulsación. Activo: termina sola al quedarte
 callado, con «No te he oído» si no dices nada o a los 60 s; siempre se cierra el micrófono antes del pitido de 520 Hz, la frase se procesa una sola vez
 aunque el corte coincida con tu pulsación, y una pulsación justo después del corte no empieza otra escucha. Micrófono, pitido y Whisper simulados."""
 import sys
@@ -105,7 +105,8 @@ def _cierre(eventos):
 
 # ---------------------------------------------------------------- apagado: como siempre
 def test_apagado_solo_termina_pulsando(entorno):
-    a, eventos, micros, procesados, _ = entorno
+    a, eventos, micros, procesados, poner = entorno
+    poner(fin_por_silencio=False)                                            # quien lo apaga: doble pulsación, como antes
     a.pulsacion()
     assert "blocksize" not in micros[0].k                                    # el mismo micrófono de siempre, sin detector
     micros[0].dar(np.concatenate([silencio(0.5), voz(1), silencio(5)]))
@@ -116,6 +117,14 @@ def test_apagado_solo_termina_pulsando(entorno):
 
 
 # ---------------------------------------------------------------- activo
+def test_de_fabrica_basta_una_pulsacion(entorno):
+    a, eventos, micros, procesados, _ = entorno                             # sin tocar nada: el valor de fábrica
+    a.pulsacion()
+    assert micros[0].k["blocksize"] == FDF.BLOQUE                            # con el detector de fin de frase
+    micros[0].dar(np.concatenate([silencio(0.5), voz(1), silencio(3)]))
+    assert _cierre(eventos) == ["parar", "cerrar", "subir", "pitido 520"] and len(procesados) == 1
+
+
 def test_activo_termina_al_callar_cerrando_el_micro_antes_del_pitido(entorno):
     a, eventos, micros, procesados, poner = entorno
     poner(fin_por_silencio=True, silencio_atajo=1.0)
@@ -237,7 +246,7 @@ def test_la_carrera_entre_el_corte_y_tu_pulsacion_procesa_una_sola_vez(entorno):
 # ---------------------------------------------------------------- los ajustes
 def test_ajustes_de_fabrica_y_rangos():
     esq = AJ.ESQUEMA["activacion"]
-    assert esq["fin_por_silencio"][0] is False                               # apagado de fábrica: doble pulsación
+    assert esq["fin_por_silencio"][0] is True                                # encendido de fábrica (decisión del mantenedor, 2026-11-28)
     assert esq["silencio_atajo"][0] == 1.0 and esq["silencio_atajo"][2] == (0.5, 3.0)
     assert esq["espera_atajo"][0] == 6 and esq["espera_atajo"][2] == (2, 20)
     with pytest.raises(ValueError):

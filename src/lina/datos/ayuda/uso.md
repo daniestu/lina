@@ -2,10 +2,10 @@
 
 ## Hablarle
 
-- **Con el atajo** (`Meta+Espacio` en KDE, `Ctrl+Alt+Espacio` en GNOME): lo pulsas, hablas y lo vuelves a pulsar. Pulsarlo mientras habla la calla.
-  Si prefieres pulsar **una sola vez**, `lina config poner activacion.fin_por_silencio true`: deja de escucharte cuando te quedas callado un segundo
-  (`activacion.silencio_atajo`), con el mismo pitido de siempre, y la segunda pulsación sigue valiendo para terminar antes. Viene apagado: tarda casi un
-  segundo más que pulsar, y con música alta puede no oír que has callado (entonces pulsas, o para sola a los 60 s).
+- **Con el atajo** (`Meta+Espacio` en KDE, `Ctrl+Alt+Espacio` en GNOME): lo pulsas y hablas; deja de escucharte cuando te quedas callado un segundo
+  (`activacion.silencio_atajo`), con el mismo pitido de siempre. Pulsarlo otra vez termina antes, y pulsarlo mientras habla la calla. Con música alta
+  puede no oír que has callado: entonces pulsas, o para sola a los 60 s. Si prefieres terminar siempre pulsando otra vez,
+  `lina config poner activacion.fin_por_silencio false`.
   `lina tiempos escucha` te dice, con tu uso real, cuántas veces cortó solo, cuántas acabaste pulsando y si te cortó a destiempo (guarda solo el modo de
   terminar, el día y tiempos; nunca audio ni texto).
 - **Con un mando**: un botón o una combinación que elijas (de un mando, un pedal… nunca de un teclado) con `lina boton aprender`: lo mantienes pulsado, lo sueltas y se apunta, con cuántos segundos hay que mantenerlo (1 de fábrica, para que una pulsación normal al jugar no la active). Lina lo lee sin quedárselo, así que el botón llega también al juego y el mando conserva la vibración: elige uno que no uses al jugar. `lina boton` dice cuál tienes y si está conectado; `lina boton quitar` lo quita. El botón Home de los mandos viene apagado porque Steam abre su menú con él (`activacion.boton_home`).
