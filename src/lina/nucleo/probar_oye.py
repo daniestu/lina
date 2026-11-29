@@ -78,9 +78,14 @@ AYUDA = N_("""lina probar-voz oye [--musica RUTA] [--etiqueta NOMBRE] [--nivel-v
     --solo sin-fondo: solo la referencia (sin fondo, voz baja y trampas sin fondo), en unos minutos. --detector: cómo se cortan las frases (con
     los-dos, los dos sobre las mismas entradas, y una tabla que los compara); --pista: con o sin la pista temprana. --todas-las-voces: no descarta
     las voces cuyo nombre no entiende Whisper (para repetir una medida hecha antes de que se descartaran).
+lina probar-voz oye --en-vivo --con-musica|--sin-musica [--trampas] [--etiqueta NOMBRE]
+    En vivo, con tu voz: te pide una a una 20 frases (diez de un tirón y diez en dos tiempos, siempre las mismas) y apunta si te ha oído, cuánto ha
+    tardado en pitar desde que acabaste el nombre o la frase, y si ha entendido la orden. Con --trampas, también frases que no deberían activarla.
+    Usa los ajustes que tengas puestos (detector_voz, bajar_al_oir_voz, pista_temprana) y lo dice. Para el servicio de Lina mientras mide y lo deja
+    como estaba; las órdenes no se ejecutan y no se guarda nada de lo que oye: solo números.
 lina probar-voz oye --acustico --salida NOMBRE [--etiqueta NOMBRE] [--detector …] [--pista …] [--todas-las-voces]
-    Igual, pero las frases salen por la salida de audio NOMBRE (una que no sea la predeterminada) mientras suena tu música, y escucha tu micrófono de
-    siempre. Para el servicio de Lina mientras mide y lo vuelve a arrancar. Lo que oye el micrófono no se guarda.
+    Opcional, si tienes otro altavoz de verdad: las frases las dice Piper por la salida de audio NOMBRE (una que no sea la predeterminada) mientras
+    suena tu música, y escucha tu micrófono de siempre. Para el servicio de Lina mientras mide y lo vuelve a arrancar. Lo que oye no se guarda.
 lina probar-voz oye salidas      las salidas de audio que hay (y cuál es la predeterminada)
 lina probar-voz oye borrar       borra el audio sintético guardado para comparar""")
 
@@ -744,6 +749,203 @@ def medir_acustico(transcribir, cfg, frases, frases_trampa, salida_audio, abrir_
             "falsas": {f"volumen {v:.2f}": [n, round(minutos, 1), len(frases_trampa)] for v, n in falsas.items()}}
 
 
+# ======================================================================================== el modo en vivo: hablas tú
+# La misma lista cada vez y en el mismo orden, para comparar una configuración con otra. «{n}» es el nombre que tengas puesto. Las órdenes no se
+# ejecutan: solo se apunta si se entendieron.
+EN_VIVO_UNA = ("pon música", "baja el volumen", "sube el volumen", "qué hora es", "para la música", "abre el navegador", "qué día es hoy",
+               "pon la siguiente canción", "qué tiempo hace", "silencia el sonido")
+EN_VIVO_DOS = ("abre la calculadora", "baja el volumen", "pon música relajante", "qué hora es", "cierra la ventana", "sube un poco el volumen",
+               "para la música", "abre el navegador", "qué día es mañana", "pon la radio")
+VENTANA_UNA_S, VENTANA_DOS_S = 12.0, 18.0          # cuánto se escucha cada frase como mucho
+ANTES_DE_HABLAR_S = 1.5                            # entre que sale la frase en pantalla y el «Ahora»
+PAUSA_VIVO_S = 3.0                                 # entre una frase y la siguiente
+COLA_VIVO_S = 1.0                                  # tras entender la orden, un poco más por si llega algo
+
+
+def frases_en_vivo(nombre):
+    """[{forma, nombre, orden, dicho}]: diez de un tirón y diez en dos tiempos, intercaladas, siempre en el mismo orden."""
+    n = nombre.capitalize()
+    salida = []
+    for una, dos in zip(EN_VIVO_UNA, EN_VIVO_DOS):
+        salida.append({"forma": "una_frase", "orden": una, "dicho": f"Oye {n}, {una}"})
+        salida.append({"forma": "dos_tiempos", "orden": dos, "dicho": f"Oye {n}  …(pitido)…  {dos}"})
+    return salida
+
+
+class _AsistenteEnVivo(_AsistenteDeMedida):
+    """En vivo, el manos libres se porta como el de Lina: pita de verdad y baja y sube el sonido como lo hace ella (con tus ajustes de [sonido]). Las
+    órdenes no se ejecutan: se apuntan."""
+
+    def __init__(self, reloj, atenuador=None):
+        super().__init__(reloj)
+        self.atenuador = atenuador
+
+    def _bajar_sonido(self, dueno=""):
+        super()._bajar_sonido(dueno)
+        try:
+            aj = AJ.solo_lectura()
+            if self.atenuador is not None and aj.get("sonido", "bajar_al_escuchar"):
+                self.atenuador.nivel = max(0, min(100, int(aj.get("sonido", "volumen_al_escuchar"))))
+                self.atenuador.bajar(dueno)
+        except Exception:
+            pass
+
+    def _subir_sonido(self, dueno=""):
+        super()._subir_sonido(dueno)
+        try:
+            if self.atenuador is not None:
+                self.atenuador.subir(dueno)
+        except Exception:
+            pass
+
+
+def _medidor_de_voz():
+    """Para medir cuándo terminas de hablar, aparte de cómo corte las frases el manos libres: Silero si se puede cargar; si no, el volumen."""
+    try:
+        d = ML.DetectorSilero()
+        return lambda b: d.prob(b) >= 0.5
+    except Exception:
+        return lambda b: rms(b) >= 0.02
+
+
+def evaluar_en_vivo(frase, pitidos, fines_de_voz, ordenes, t0):
+    """Una frase dicha en vivo → {forma, orden, detectado, latencia, entendida}. `pitidos`: [(frecuencia, hora)] desde t0; `fines_de_voz`: [hora] en que
+    terminó cada tramo de voz que se oyó. La latencia es desde que terminaste de decir el nombre (en dos tiempos, el nombre va solo) o la frase entera
+    (de un tirón) hasta el pitido; si pita antes de que acabes (pista temprana), sale negativa."""
+    activa = [t for f, t in pitidos if f == 1000 and t >= t0]
+    latencia = None
+    if activa:
+        if frase["forma"] == "dos_tiempos":
+            antes = [t for t in fines_de_voz if t0 <= t <= activa[0]]
+            latencia = round(activa[0] - antes[-1], 3) if antes else None
+        else:
+            despues = [t for t in fines_de_voz if t >= t0]
+            ultimo = [t for t in despues if t <= activa[0] + 3.0]
+            latencia = round(activa[0] - ultimo[-1], 3) if ultimo else None
+    return {"forma": frase["forma"], "orden": frase["orden"], "detectado": bool(activa), "latencia": latencia,
+            "entendida": orden_entendida(frase["orden"], ordenes)}
+
+
+def medir_en_vivo(transcribir, cfg, frases, trampas_vivo, salida=print, entrada=input, abrir_micro=None, pitar=None, atenuador=None, medidor=None,
+                  reloj=time.monotonic, dormir=time.sleep):
+    """Tú dices las frases, una a una, con tu micrófono de siempre y con los ajustes que tengas puestos (el detector de frases, la bajada temprana y la
+    pista temprana). → {"frases": [filas], "trampas": {frase: activaciones}}. Nada de lo que se oye ni de lo que se transcribe se guarda."""
+    import queue
+    cola: queue.Queue = queue.Queue(maxsize=4000)
+    pitidos: list = []
+    fines: list = []
+    es_voz = medidor or _medidor_de_voz()
+
+    def pitido(f):
+        pitidos.append((f, reloj()))
+        if pitar:
+            pitar(f)
+    a = _AsistenteEnVivo(reloj, atenuador)
+    ml = ML.ManosLibres(a, transcribir, log=lambda m: None, pitido=pitido, reloj=time.time, cfg=cfg)
+    parar = threading.Event()
+    estado = {"en_voz": False, "ultima": None}
+
+    def trabajar():
+        while not parar.is_set():
+            try:
+                bloque, hora = cola.get(timeout=0.2)
+            except queue.Empty:
+                ml.tic()
+                continue
+            if es_voz(bloque):
+                estado["en_voz"], estado["ultima"] = True, hora
+            elif estado["en_voz"] and estado["ultima"] is not None and hora - estado["ultima"] > 0.3:
+                fines.append(estado["ultima"])                 # terminó un tramo de voz (0,3 s sin voz)
+                estado["en_voz"] = False
+            ml.procesar_bloque(bloque)
+    if abrir_micro is None:
+        import sounddevice as sd
+
+        def abrir_micro(meter):
+            return sd.InputStream(samplerate=F, channels=1, dtype="float32", blocksize=BLOQUE, callback=lambda d, *_: meter(d[:, 0].copy()))
+    hilo = threading.Thread(target=trabajar, daemon=True)
+    filas, cuenta_trampas = [], {}
+    with abrir_micro(lambda b: cola.put_nowait((b, reloj())) if not cola.full() else None):
+        hilo.start()
+        try:
+            plan = [("frase", f) for f in frases] + [("trampa", t) for t in trampas_vivo]
+            for k, (tipo, cosa) in enumerate(plan, 1):
+                if tipo == "frase":
+                    salida(T("\nFrase {k} de {n}{dos}: di  «{dicho}»", k=k, n=len(plan),
+                             dos=T(" (en dos tiempos: el nombre, espera el pitido y luego la orden)") if cosa["forma"] == "dos_tiempos" else "",
+                             dicho=cosa["dicho"]))
+                else:
+                    salida(T("\nFrase {k} de {n} (trampa: no debería activarse): di  «{dicho}»", k=k, n=len(plan), dicho=cosa))
+                dormir(ANTES_DE_HABLAR_S)
+                ml.modo, a.ordenes[:] = None, []
+                t0, antes = reloj(), len(pitidos)
+                salida(T("  Ahora."))
+                ventana = VENTANA_DOS_S if tipo == "frase" and cosa["forma"] == "dos_tiempos" else VENTANA_UNA_S
+                fin = t0 + ventana
+                while reloj() < fin:
+                    if tipo == "frase" and a.ordenes:
+                        dormir(COLA_VIVO_S)
+                        break
+                    dormir(0.05)
+                if tipo == "frase":
+                    filas.append(evaluar_en_vivo(cosa, pitidos[antes:], list(fines), list(a.ordenes), t0))
+                    f = filas[-1]
+                    salida(T("  → {r}", r=(T("te ha oído") + (T(" ({s} s)", s=f"{f['latencia']:.2f}") if f["latencia"] is not None else "")
+                                           + (T(", y ha entendido la orden") if f["entendida"] else T(", pero no la orden")))
+                                          if f["detectado"] else T("no te ha oído")))
+                else:
+                    n = len([1 for fr, t in pitidos[antes:] if fr == 1000])
+                    cuenta_trampas[cosa] = n
+                    salida(T("  → {r}", r=T("se ha activado (no debía)") if n else T("no se ha activado, bien")))
+                ml.modo, a.ordenes[:] = None, []
+                dormir(PAUSA_VIVO_S)
+        finally:
+            parar.set()
+            hilo.join(5)
+            ml.modo = None
+    return {"frases": filas, "trampas": cuenta_trampas}
+
+
+def informe_en_vivo(datos, etiqueta, ajustes, condicion, cfg=None):
+    """El informe del modo en vivo: con qué ajustes, la detección, los tiempos (separados de un tirón y en dos tiempos) y las trampas, por frase."""
+    lineas = [T("«Oye Lina» · en vivo, con tu voz · {condicion} · {etiqueta}", condicion=condicion, etiqueta=etiqueta),
+              T("Ajustes en uso: detector_voz = {d} · bajar_al_oir_voz = {b} · pista_temprana = {p}", d=ajustes["detector_voz"],
+                b=ajustes["bajar_al_oir_voz"], p=ajustes["pista_temprana"]), ""]
+    filas = datos["frases"]
+    for forma, titulo, que in (("una_frase", T("De un tirón"), T("fin de la frase→pitido")), ("dos_tiempos", T("En dos tiempos"), T("fin del nombre→pitido"))):
+        r = resumen([f for f in filas if f["forma"] == forma])
+        if r["n"]:
+            lineas.append(T("{titulo}: {d} de {n} ({pc} %) · {que}: mediana {m} · p90 {p} · orden entendida {e} de {n}", titulo=titulo, d=r["detectados"],
+                            n=r["n"], pc=r["pc"], que=que, m=_seg(r["mediana"]), p=_seg(r["p90"]), e=r["entendidas"]))
+    total = resumen(filas)
+    if total["n"]:
+        lineas.append(T("En total: {d} de {n} ({pc} %)", d=total["detectados"], n=total["n"], pc=total["pc"]))
+    lineas += ["", T("Por frase:")]
+    for f in filas:
+        estado = (T("sí") + (f" {f['latencia']:.2f} s" if f["latencia"] is not None else "") + (T(", orden sí") if f["entendida"] else T(", orden no"))
+                  if f["detectado"] else T("no"))
+        lineas.append(f"  {f['forma']:11} {f['orden']:26} {estado}")
+    if datos["trampas"]:
+        n = sum(datos["trampas"].values())
+        lineas += ["", T("Frases trampa: {n} activaciones en {t} frases", n=n, t=len(datos["trampas"]))]
+        for frase, veces in datos["trampas"].items():
+            dudosa = bool(cfg is not None and ML.buscar_activacion(frase, cfg)[0])
+            lineas.append(f"  {'✘' if veces else '✔'} «{frase}»: {veces}" + (T("  (dudosa: tal cual escrita ya se parece al nombre)") if dudosa else ""))
+    lineas += ["", T("En vivo: con tu voz, tu micrófono, la cancelación de eco y tu música de verdad. El tiempo se cuenta desde que el detector de voz ve "
+                     "que has dejado de hablar (unas décimas después de que acabes de verdad).")]
+    return "\n".join(lineas)
+
+
+def ajustes_en_uso(cfg):
+    """{detector_voz, bajar_al_oir_voz, pista_temprana} tal como los tienes puestos ahora (y si silero no se puede cargar, que se diga)."""
+    pedido = str(cfg.valores.get("detector_voz", "volumen")).strip().lower()
+    detector = pedido
+    if pedido == "silero" and not ML.silero_disponible()[0]:
+        detector = T("silero pedido, pero no carga: volumen")
+    return {"detector_voz": detector, "bajar_al_oir_voz": T("sí") if cfg.si("bajar_al_oir_voz") else T("no"),
+            "pista_temprana": T("sí") if cfg.si("pista_temprana") else T("no")}
+
+
 # ======================================================================================== el informe
 def _seg(x):
     return "—" if x is None else f"{x:.2f} s"
@@ -938,6 +1140,8 @@ def principal(argv, salida=print, entrada=input, cargar_whisper=None, ejecutar=s
     acustico = "--acustico" in argv
     etiqueta = _valor(argv, "--etiqueta") or "medida"
     cfg = config_de_medida()
+    if "--en-vivo" in argv:
+        return en_vivo(argv, cfg, etiqueta, salida, entrada, cargar_whisper, ejecutar, pactl, abrir_micro)
     voces = voces if voces is not None else voces_instaladas()
     if not voces:
         salida(T("No tienes ninguna voz de Piper instalada: instala una con  lina voz NOMBRE  y vuelve a probar."))
@@ -1022,6 +1226,61 @@ def principal(argv, salida=print, entrada=input, cargar_whisper=None, ejecutar=s
         salida(T("\nGuardado en {ruta}", ruta=ruta))
     if len(resultados) > 1:
         salida("\n" + comparar([(nombre_variante(d, p), datos) for d, p, datos in resultados]))
+    return 0
+
+
+def en_vivo(argv, cfg, etiqueta, salida, entrada, cargar_whisper=None, ejecutar=subprocess.run, pactl=ML.pactl, abrir_micro=None, pitar=None,
+            atenuador=None):
+    """`lina probar-voz oye --en-vivo --con-musica|--sin-musica [--trampas]`: dices tú las frases, con tus ajustes de ahora. Para el servicio de Lina
+    mientras mide y lo deja como estaba (también si lo interrumpes o falla); el sonido que se baje vuelve siempre."""
+    con = "--con-musica" in argv
+    if con == ("--sin-musica" in argv):
+        salida(T("Dime si es con tu música o sin ella (la referencia):  --con-musica  o  --sin-musica"))
+        return 2
+    servicio = Servicio(ejecutar, salida)
+    if lina_fuera_del_servicio(servicio.activo()):
+        salida(T("Hay una Lina en marcha fuera del servicio: no la toco, y por eso no mido en vivo (os oiríais las dos)."))
+        return 2
+    ajustes = ajustes_en_uso(cfg)
+    frases = frases_en_vivo(cfg.nombre)
+    trampas_vivo = list(TRAMPAS) if "--trampas" in argv else []
+    salida(T("En vivo, con tus ajustes de ahora: detector_voz = {d} · bajar_al_oir_voz = {b} · pista_temprana = {p}", d=ajustes["detector_voz"],
+             b=ajustes["bajar_al_oir_voz"], p=ajustes["pista_temprana"]))
+    salida(T("Te iré pidiendo {n} frases, una a una. Las órdenes no se ejecutan, y no se guarda nada de lo que oiga: solo si te ha oído y cuánto ha "
+             "tardado.", n=len(frases) + len(trampas_vivo)))
+    if atenuador is None:
+        from lina.voz import atenuador as ATE
+        atenuador = ATE.Atenuador(log=lambda m: None)
+    if pitar is None:
+        from lina.nucleo import asistente as A
+        pitar = A.pitido
+    try:
+        with _senales_como_interrupcion(), servicio:
+            suena = ML.pc_suena(pactl)
+            if con and not suena:
+                entrada(T("Pon tu música como siempre, a tu volumen de siempre, y pulsa Intro… "))
+            elif not con and suena:
+                entrada(T("Para la referencia no debería sonar nada: para lo que suena y pulsa Intro… "))
+            suena = ML.pc_suena(pactl)
+            condicion = (T("con tu música") if suena else T("con música (pero no sonaba nada)")) if con else (T("sin música") if not suena else
+                                                                                                           T("sin música (pero algo sonaba)"))
+            transcribir = (cargar_whisper or _whisper)(salida)
+            entrada(T("Cuando estés listo, pulsa Intro y empiezo… "))
+            datos = medir_en_vivo(transcribir, cfg, frases, trampas_vivo, salida=salida, entrada=entrada, abrir_micro=abrir_micro, pitar=pitar,
+                                  atenuador=atenuador)
+    except KeyboardInterrupt:
+        salida(T("Medida interrumpida: no guardo nada."))
+        return 130
+    except Exception as e:
+        salida(T("La medida ha fallado ({error}): no guardo nada.", error=f"{type(e).__name__}: {str(e)[:150]}"))
+        return 1
+    finally:
+        with contextlib.suppress(Exception):
+            atenuador.subir(todos=True)                      # lo que se bajara, vuelve, pase lo que pase
+    texto = informe_en_vivo(datos, etiqueta, ajustes, condicion, cfg)
+    salida("\n" + texto)
+    ruta = guardar("en-vivo", {**datos, "condicion": condicion, "ajustes": ajustes}, etiqueta, ajustes["detector_voz"], texto)
+    salida(T("\nGuardado en {ruta}", ruta=ruta))
     return 0
 
 
