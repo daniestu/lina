@@ -76,8 +76,13 @@ ESQUEMA: dict = {
         "detector_voz": ("volumen", "opcion", ("volumen", "silero"), N_("Cómo corta el manos libres tus frases: volumen (el de siempre) o silero (un "
                                                                         "detector de voz humana, en la CPU: con música o ruido de fondo, el trozo dura lo "
                                                                         "que dura tu frase). Compáralos con:  lina probar-voz oye --detector los-dos")),
-        "bajar_al_oir_voz": (False, "bool", None, N_("true: si suena algo y el manos libres oye una voz, baja el sonido enseguida y lo vuelve a subir si no "
-                                                     "era para Lina (solo con detector_voz = silero).")),
+        "bajar_al_oir_voz": (False, "bool", None, N_("true: si suena algo y el manos libres oye una voz cercana, baja el sonido enseguida (a "
+                                                     "bajada_provisional) y lo vuelve a subir si no era para Lina; al oír el nombre, baja del todo. Va "
+                                                     "con cualquier detector_voz.")),
+        "bajada_provisional": (50, "int", (0, 100), N_("Con bajar_al_oir_voz: a qué porcentaje de su volumen baja lo que suena al oír una voz, hasta saber si "
+                                                       "era para Lina (al oír el nombre, a volumen_al_escuchar). 20 = como al escuchar; 50 = molesta menos.")),
+        "bajada_voz_minima": (0.0, "float", (0.0, 1.0), N_("Con bajar_al_oir_voz: altura mínima de una voz para bajar el sonido (las lejanas o de la tele "
+                                                          "llegan más bajas). 0 = automática: el 40 % de la tuya, medida con  lina manos-libres nivel.")),
         "pista_temprana": (False, "bool", None, N_("true: si una frase dura más de 1,5 s, el manos libres mira antes si empieza con su nombre y pita sin "
                                                    "esperar a que acabes.")),
         "fin_por_silencio": (True, "bool", None, N_("true: con el atajo basta una pulsación; deja de escucharte al quedarte callado (la segunda pulsación sigue "
@@ -163,6 +168,7 @@ PLANAS = {
     "en_juegos": ("activacion", "en_juegos"), "sensibilidad": ("activacion", "sensibilidad"), "eco": ("activacion", "eco"),
     "parecido": ("activacion", "parecido"), "registro_ruido": ("privacidad", "registro_ruido"),
     "detector_voz": ("activacion", "detector_voz"), "bajar_al_oir_voz": ("activacion", "bajar_al_oir_voz"), "pista_temprana": ("activacion", "pista_temprana"),
+    "bajada_provisional": ("activacion", "bajada_provisional"), "bajada_voz_minima": ("activacion", "bajada_voz_minima"),
     **{k: ("interfaz", k) for k in ESQUEMA["interfaz"]},
 }
 

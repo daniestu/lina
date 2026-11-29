@@ -770,8 +770,9 @@ class Asistente(TareaActual, MixinOrganizacion, MixinPantalla, MixinAjustes, Mix
             log(f"Fin por silencio: no he podido prepararlo ({e!r}); termina pulsando otra vez")
             return None
 
-    def _bajar_sonido(self, dueno="atajo"):
-        """Mientras te escucha, baja lo que suena en el ordenador (como el coche) para oírte bien. Nunca estorba: si falla, sigue todo igual."""
+    def _bajar_sonido(self, dueno="atajo", nivel=None):
+        """Mientras te escucha, baja lo que suena en el ordenador (como el coche) para oírte bien. Nunca estorba: si falla, sigue todo igual. `nivel`:
+        uno distinto del de siempre (V6: la bajada provisional al oír una voz); sin él, `sonido.volumen_al_escuchar`."""
         try:
             ajustes = AJ.actuales(log=lambda m: None)
             if not ajustes.get("sonido", "bajar_al_escuchar"):
@@ -780,7 +781,7 @@ class Asistente(TareaActual, MixinOrganizacion, MixinPantalla, MixinAjustes, Mix
                 self.atenuador = ATE.Atenuador(log=log)
                 atexit.register(self.atenuador.subir, todos=True)
             self.atenuador.nivel = max(0, min(100, int(ajustes.get("sonido", "volumen_al_escuchar"))))
-            self.atenuador.bajar(dueno)
+            self.atenuador.bajar(dueno, nivel)
         except Exception as e:
             log(f"Sonido: no he podido bajarlo ({e!r})")
 

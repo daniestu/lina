@@ -63,6 +63,8 @@ PREDETERMINADOS = {
     "detector_voz": "volumen",    # V6: cómo se cortan las frases: volumen (de siempre) o silero (detector de voz humana, en la CPU)
     "bajar_al_oir_voz": "no",     # V6: si suena algo y se oye una voz, bajar el sonido enseguida (y subirlo si no era para Lina). Solo con silero
     "pista_temprana": "no",       # V6: si una frase dura más de 1,5 s, mirar antes si empieza con el nombre, para pitar sin esperar al final
+    "bajada_provisional": "50",   # V6: al oír una voz, a qué % baja lo que suena hasta saber si era para Lina (al oír el nombre, al volumen_al_escuchar)
+    "bajada_voz_minima": "0",     # V6: altura mínima de la voz para bajar (0 = el 40 % de la tuya, medida con  lina manos-libres nivel)
 }
 
 # palabras que Whisper se inventa con ruido o silencio
@@ -547,6 +549,12 @@ class Segmentador:
         return None
 
 
+BAJADA_TRAS_S = 0.25              # V6: voz seguida que hace falta para bajar el sonido (no se baja por un golpe o un ruido corto)
+BAJADA_MIRAR_S = 1.2              # V6: si la voz sigue, a este tiempo Whisper mira si empezaba con el nombre; si no, el sonido vuelve ya
+BAJADA_GRACIA_S = 1.5             # V6: si la voz acabó y no hubo nombre en este tiempo, el sonido vuelve (aunque el trozo siga abierto)
+BAJADA_VOZ_RELATIVA = 0.4         # V6: sin bajada_voz_minima, solo se baja con una voz de al menos el 40 % de la altura de la tuya
+
+
 class DetectorSilero:
     """V6: la probabilidad de que lo que llega sea voz humana, con Silero VAD v6 (el modelo que trae faster-whisper; licencia MIT, en la CPU, un hilo),
     bloque a bloque: guarda su estado y el contexto entre llamadas. Música, ruido y golpes dan poca probabilidad; una voz, mucha."""
@@ -673,6 +681,10 @@ class ManosLibres:
         self._provisional = False         # V6: el sonido se bajó al oír una voz, antes de saber si era para Lina
         self._pista_hecha = False         # V6: ya se miró el principio de este trozo
         self._pitado = False              # V6: ya sonó el pitido de este trozo por la pista temprana
+        self._oido = None                 # V6: el Silero de la bajada (aparte del que corta las frases): se carga al usarla
+        self._oido_roto = False
+        self._reiniciar_bajada()
+        self._umbral_bajada = self._calcular_umbral_bajada()
         self.cola = queue.Queue(maxsize=600)
         self.modo = None                  # None | "orden" (ha dicho el nombre y falta la orden)
         self.limite_orden = 0.0
@@ -790,6 +802,7 @@ class ManosLibres:
             self.t_config = ahora
             if self.cfg.recargar_si_cambio():
                 self.seg.umbral_min = self.cfg.numero("sensibilidad")
+                self._umbral_bajada = self._calcular_umbral_bajada()
                 pedido = str(self.cfg.valores.get("detector_voz", "volumen")).strip().lower()
                 if pedido != self.detector:                     # V6: se cambió el detector de frases: el nuevo, sin reiniciar
                     self._soltar_provisional()
@@ -888,18 +901,19 @@ class ManosLibres:
         if motivo:
             self.seg.reiniciar()
             self._soltar_provisional()
+            self._reiniciar_bajada()
             self._pista_hecha = self._pitado = False
             if motivo != self.ultimo_motivo_pausa and motivo in ("juego", "modo privado"):
                 self.log(f"Manos libres en pausa ({motivo})")
             self.ultimo_motivo_pausa = motivo
             return None
         self.ultimo_motivo_pausa = None
+        self._vigilar_voz(bloque)
         frase = self.seg.alimentar(bloque)
         if self.oye is not None and self.oye["voz"] is None and self.modo == "orden" and self.seg.en_voz:
             self.oye["voz"] = self.reloj()            # el detector la nota un poco después de que empieces: si acaso, cuenta de menos
         if frase is None:
             if self.seg.en_voz:
-                self._bajar_al_oir_voz()
                 self._pista_temprana()
             else:
                 self._soltar_provisional()                # el trozo se descartó (demasiado corto): si se bajó el sonido, vuelve
@@ -911,31 +925,106 @@ class ManosLibres:
         return texto
 
     # --- V6: avisar antes ---
-    def _bajar_al_oir_voz(self):
-        """Con `bajar_al_oir_voz` y el detector de voz humana: si suena algo y empiezas a hablar, el sonido baja ya, antes de saber si era para Lina."""
-        if self._provisional or self.modo == "orden" or self.detector != "silero" or not self.cfg.si("bajar_al_oir_voz"):
-            return
-        if getattr(self, "_sonido_bajado", False) or not self._suena_algo():
-            return
-        self._provisional = True
+    def _reiniciar_bajada(self):
+        self._racha = self._fuertes = self._sin_voz = 0
+        self._desde_voz = []              # los bloques desde que empezó esta voz (con un poco de antes), para mirar su principio
+        self._antes_voz = collections.deque(maxlen=10)
+        self._soltada = False             # ya se miró y no era el nombre: no se vuelve a bajar hasta que esta voz acabe
+        self._mirado = False
+        self._fin_voz_t = None
+
+    def _calcular_umbral_bajada(self):
+        """La altura mínima de una voz para bajar el sonido: `bajada_voz_minima`, o el 40 % de la tuya (lo último que midió  lina manos-libres
+        nivel), o, sin medida, 3 veces tu sensibilidad. Una voz lejana o de la tele llega más baja que la tuya."""
+        fijo = self.cfg.numero("bajada_voz_minima")
+        if fijo > 0:
+            return fijo
+        medido = leer_nivel()
+        if medido:
+            return BAJADA_VOZ_RELATIVA * float(medido["voz"])
+        return 3.0 * self.cfg.numero("sensibilidad")
+
+    def _bajar(self, nivel=None):
         try:
-            self.a._bajar_sonido("manos libres")
+            if nivel is None:
+                self.a._bajar_sonido("manos libres")
+            else:
+                try:
+                    self.a._bajar_sonido("manos libres", nivel=nivel)
+                except TypeError:                          # quien no sabe de niveles: baja al de siempre
+                    self.a._bajar_sonido("manos libres")
         except AttributeError:
             pass
 
-    def _soltar_provisional(self):
-        """La bajada provisional, al terminar el trozo: si te oyó el nombre y espera la orden, el sonido sigue bajo (lo sube la espera de la orden al
-        acabar); si no, vuelve como estaba."""
-        if not self._provisional:
-            return
-        self._provisional = False
-        if self.modo == "orden":
-            self._sonido_bajado = True
-            return
+    def _subir(self):
         try:
             self.a._subir_sonido("manos libres")
         except AttributeError:
             pass
+
+    def _vigilar_voz(self, bloque):
+        """V6, con `bajar_al_oir_voz`: un Silero propio (corte las frases quien las corte) mira cada bloque. Si suena algo y oyes una voz cercana durante
+        BAJADA_TRAS_S, el sonido baja al nivel provisional (`bajada_provisional`); al oír el nombre baja del todo (al volumen_al_escuchar); si a
+        BAJADA_MIRAR_S Whisper ve que esa voz no empezaba con el nombre, o la voz acaba y no hay nombre en BAJADA_GRACIA_S, vuelve como estaba."""
+        if not self.cfg.si("bajar_al_oir_voz") or self._oido_roto:
+            return
+        if self._oido is None:
+            try:
+                self._oido = DetectorSilero()
+            except Exception as e:
+                self._oido_roto = True
+                self.log(f"Manos libres: no puedo cargar Silero para bajar el sonido al oír una voz ({type(e).__name__}); no lo bajo")
+                return
+        b = np.asarray(bloque, dtype=np.float32).reshape(-1)
+        p = self._oido.prob(b)
+        if p >= 0.5:
+            if not self._racha:
+                self._desde_voz = list(self._antes_voz)
+            self._racha += 1
+            self._sin_voz = 0
+            self._fin_voz_t = None
+            if float(np.sqrt(np.mean(b * b))) >= self._umbral_bajada:
+                self._fuertes += 1
+        elif self._racha:
+            self._sin_voz += 1
+            if self._sin_voz * BLOQUE / FRECUENCIA >= 0.6:            # esta voz ha acabado
+                self._racha = self._fuertes = self._sin_voz = 0
+                self._desde_voz, self._soltada, self._mirado = [], False, False
+                if self._provisional and self.modo != "orden" and not self._pitado:
+                    self._fin_voz_t = self.reloj()
+        self._antes_voz.append(b)
+        if self._racha:
+            self._desde_voz.append(b)
+        tras = int(round(BAJADA_TRAS_S * FRECUENCIA / BLOQUE))
+        if (not self._provisional and not self._soltada and self._racha >= tras and self._fuertes >= 3 and self.modo != "orden"
+                and not getattr(self, "_sonido_bajado", False) and self._suena_algo()):
+            self._provisional = True
+            self._bajar(int(self.cfg.numero("bajada_provisional")))
+        if self._provisional and not self._mirado and not self._pitado and self.modo != "orden" and self._racha and not self._sin_voz:
+            if len(self._desde_voz) * BLOQUE >= (BAJADA_MIRAR_S + 0.3) * FRECUENCIA:     # 1,2 s de voz (y 0,3 s de antes)
+                self._mirado = True
+                try:
+                    texto = (self.transcribir(np.concatenate(self._desde_voz)) or "").strip()
+                except Exception:
+                    texto = ""
+                if not (texto and not es_ruido(texto) and buscar_activacion(texto, self.cfg)[0]):
+                    self._provisional, self._soltada = False, True
+                    self._subir()
+        if self._provisional and self._fin_voz_t is not None and self.reloj() - self._fin_voz_t > BAJADA_GRACIA_S and self.modo != "orden":
+            self._provisional, self._fin_voz_t = False, None
+            self._subir()
+
+    def _soltar_provisional(self):
+        """La bajada provisional, al terminar el trozo: si te oyó el nombre y espera la orden, baja del todo (al volumen_al_escuchar) y sigue así (lo
+        sube la espera de la orden al acabar); si no, vuelve como estaba."""
+        if not self._provisional:
+            return
+        self._provisional = False
+        if self.modo == "orden":
+            self._bajar()
+            self._sonido_bajado = True
+            return
+        self._subir()
 
     def _pista_temprana(self):
         """Con `pista_temprana`: si el trozo pasa de 1,5 s, Whisper mira su principio en cuanto lo tiene; si empieza con el nombre, pita ya (y baja el
@@ -954,12 +1043,11 @@ class ManosLibres:
             self.log("Manos libres: te he oído el nombre al principio de la frase; aviso ya")
             self.pitido(1000)
             self._pitado = True
-            if not self._provisional and self._suena_algo():
+            if self._provisional:
+                self._bajar()                                # ya era el nombre: del provisional al de siempre
+            elif self._suena_algo():
                 self._provisional = True
-                try:
-                    self.a._bajar_sonido("manos libres")
-                except AttributeError:
-                    pass
+                self._bajar()
 
     # --- lo que se hace con cada frase ---
     def tratar_frase(self, audio):

@@ -14,6 +14,13 @@ from lina.voz import manos_libres as ML
 F, B = ML.FRECUENCIA, ML.BLOQUE
 
 
+@pytest.fixture(autouse=True)
+def silero_de_verdad_despues(monkeypatch):
+    """Lo que las pruebas cambien de ML.DetectorSilero, y la altura de tu voz medida, vuelven a ser lo de siempre al acabar."""
+    monkeypatch.setattr(ML, "DetectorSilero", ML.DetectorSilero)
+    monkeypatch.setattr(ML, "leer_nivel", lambda archivo=None: None)
+
+
 def voz(seg, nivel=0.1):
     t = np.arange(int(seg * F)) / F
     return (nivel * np.sin(2 * np.pi * 220 * t)).astype(np.float32)
@@ -60,8 +67,8 @@ class Lina:
     def en_juego(self):
         return False
 
-    def _bajar_sonido(self, dueno=""):
-        self.volumen.append("baja")
+    def _bajar_sonido(self, dueno="", nivel=None):
+        self.volumen.append("baja" if nivel is None else f"baja {nivel}")
 
     def _subir_sonido(self, dueno=""):
         self.volumen.append("sube")
@@ -72,13 +79,9 @@ def oyente(tmp_path, transcribir, suena=True, **valores):
     t = {"ahora": 0.0}
     pitidos = []
     a = Lina()
-    original = ML.DetectorSilero
-    ML.DetectorSilero = Detector
-    try:
-        ml = ML.ManosLibres(a, transcribir, log=lambda m: None, pitido=lambda f: pitidos.append((f, t["ahora"])), reloj=lambda: t["ahora"], cfg=cfg,
-                            pactl=lambda *x, **k: "")
-    finally:
-        ML.DetectorSilero = original
+    ML.DetectorSilero = Detector                            # se deshace en la fixture (también el Silero de la bajada, que se carga al usarla)
+    ml = ML.ManosLibres(a, transcribir, log=lambda m: None, pitido=lambda f: pitidos.append((f, t["ahora"])), reloj=lambda: t["ahora"], cfg=cfg,
+                        pactl=lambda *x, **k: "")
     ml._suena_algo = lambda: suena
     ml._sonido_en_espera_de_orden = lambda: None            # sin temporizadores en las pruebas
 
@@ -153,17 +156,18 @@ def test_el_segmentador_por_voz_respeta_el_tope_y_lo_corto():
 def test_si_suena_algo_y_hablas_baja_y_vuelve_si_no_era_para_lina(tmp_path):
     ml, a, pitidos, dar = oyente(tmp_path, lambda x: "qué día hace hoy", detector_voz="silero", bajar_al_oir_voz="si")
     dar(np.concatenate([musica(1), musica(1.5) + voz(1.5), musica(2)]))
-    assert a.volumen == ["baja", "sube"] and not pitidos
+    assert a.volumen == ["baja 50", "sube"] and not pitidos
 
 
 def test_si_era_el_nombre_el_sonido_sigue_bajo_mientras_espera_la_orden(tmp_path):
     ml, a, pitidos, dar = oyente(tmp_path, lambda x: "Oye Lina", detector_voz="silero", bajar_al_oir_voz="si")
     dar(np.concatenate([musica(1), musica(0.8) + voz(0.8), musica(1.5)]))
-    assert a.volumen == ["baja"] and ml.modo == "orden" and pitidos and ml._sonido_bajado      # lo subirá la espera de la orden, como siempre
+    assert a.volumen == ["baja 50", "baja"] and ml.modo == "orden" and pitidos and ml._sonido_bajado   # del provisional al de siempre; lo subirá la espera
 
 
-@pytest.mark.parametrize("valores, suena", [({"detector_voz": "silero"}, True), ({"detector_voz": "volumen", "bajar_al_oir_voz": "si"}, True),
-                                            ({"detector_voz": "silero", "bajar_al_oir_voz": "si"}, False)])
+@pytest.mark.parametrize("valores, suena", [({"detector_voz": "silero"}, True), ({"detector_voz": "volumen"}, True),
+                                            ({"detector_voz": "silero", "bajar_al_oir_voz": "si"}, False),
+                                            ({"detector_voz": "volumen", "bajar_al_oir_voz": "si"}, False)])
 def test_sin_el_ajuste_sin_silero_o_sin_nada_sonando_no_baja(tmp_path, valores, suena):
     ml, a, pitidos, dar = oyente(tmp_path, lambda x: "qué día hace hoy", suena=suena, **valores)
     dar(np.concatenate([musica(1), musica(1.5) + voz(1.5), musica(2)]))

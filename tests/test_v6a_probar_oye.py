@@ -495,14 +495,14 @@ def test_con_los_dos_detectores_mismas_entradas_y_una_tabla(cfg, banco, monkeypa
     monkeypatch.setattr(PO, "TRAMPAS_MIN", 0.5)
     monkeypatch.setattr(ML, "DetectorSilero", SileroFalso)
     dicho = []
-    assert PO.principal(["--detector", "los-dos", "--etiqueta", "despues"], salida=dicho.append, cargar_whisper=lambda s: whisper_falso, voces=VOCES,
+    assert PO.principal(["--detector", "los-dos", "--bajada", "si", "--etiqueta", "despues"], salida=dicho.append, cargar_whisper=lambda s: whisper_falso, voces=VOCES,
                         decir=decir_falso, nivel_guardado={}) == 0
     nombres = sorted(p.name for p in (banco / "estado").glob("*.json"))
     assert any("despues-volumen" in n for n in nombres) and any("despues-silero" in n for n in nombres)
     assert any("Comparación, con las mismas entradas" in d for d in dicho)
     silero = json.loads(next((banco / "estado").glob("*despues-silero.json")).read_text())
     assert silero["detector"] == "silero" and silero["condiciones"]["sin fondo"]["detectados"] == 4
-    assert silero["condiciones"]["ruido +0 dB"]["bajada"] is not None             # con algo sonando y silero, la bajada temprana se apunta
+    assert silero["condiciones"]["ruido +0 dB"]["bajada"] is not None             # con --bajada si y algo sonando, la bajada se apunta
     assert cfg.valores["detector_voz"] == "silero"                                  # solo en memoria: cfg.guardar revienta si se llama
 
 

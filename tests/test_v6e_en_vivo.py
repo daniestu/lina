@@ -149,7 +149,8 @@ def test_medir_en_vivo_de_principio_a_fin(cfg, rapido):
     assert all(f["detectado"] and f["entendida"] for f in datos["frases"]), datos
     assert all(f["latencia"] is not None and 0 <= f["latencia"] < 3 for f in datos["frases"])
     assert 1000 in pitidos                                                           # pita de verdad, como Lina
-    assert datos["trampas"] == {"línea dos, por favor": 1}                           # «línea» se parece a «Lina»: lo cuenta
+    assert datos["trampas"]["línea dos, por favor"]["activaciones"] == 1             # «línea» se parece a «Lina»: lo cuenta
+    assert "transcripcion" not in datos["trampas"]["línea dos, por favor"] and all("transcripcion" not in f for f in datos["frases"])   # sin pedirlo, nada
 
 
 def test_en_vivo_si_no_dices_nada_no_te_ha_oido(cfg, rapido, monkeypatch):
@@ -166,8 +167,11 @@ def test_en_vivo_baja_el_sonido_como_lina_y_con_tus_ajustes(monkeypatch):
     a = PO._AsistenteEnVivo(lambda: 0.0, aten)
     a._bajar_sonido("manos libres")
     a._subir_sonido("manos libres")
-    aten.bajar.assert_called_once_with("manos libres") and aten.subir.assert_called_once_with("manos libres")
-    assert a.bajadas == [0.0]
+    aten.bajar.assert_called_once_with("manos libres", None)
+    aten.subir.assert_called_once_with("manos libres")
+    assert a.bajadas == [0.0] and a.niveles == [20]                                  # sin nivel, el de siempre (volumen_al_escuchar)
+    a._bajar_sonido("manos libres", nivel=50)
+    assert aten.bajar.call_args[0] == ("manos libres", 50) and a.niveles == [20, 50]
 
 
 # ---------------------------------------------------------------- la orden: el servicio, el sonido, el informe
@@ -246,7 +250,10 @@ def test_en_vivo_usa_tus_ajustes_de_ahora(tmp_path, monkeypatch):
     ruta = tmp_path / "ml.txt"
     ruta.write_text("nombre = lina\ndetector_voz = silero\nbajar_al_oir_voz = si\npista_temprana = si\n")
     monkeypatch.setattr(ML, "silero_disponible", lambda: (True, ""))
+    monkeypatch.setattr(ML, "leer_nivel", lambda archivo=None: {"voz": 0.21, "ruido": 0.0076})
     a = PO.ajustes_en_uso(PO.config_de_medida(ML.Config(ruta=ruta)))
-    assert a == {"detector_voz": "silero", "bajar_al_oir_voz": "sí", "pista_temprana": "sí"}
+    assert {k: a[k] for k in ("detector_voz", "bajar_al_oir_voz", "pista_temprana", "bajada_provisional")} == {
+        "detector_voz": "silero", "bajar_al_oir_voz": "sí", "pista_temprana": "sí", "bajada_provisional": 50}
+    assert "0.084" in a["bajada_voz_minima"] and a["volumen_al_escuchar"] == 20
     monkeypatch.setattr(ML, "silero_disponible", lambda: (False, "x"))
     assert "no carga" in PO.ajustes_en_uso(PO.config_de_medida(ML.Config(ruta=ruta)))["detector_voz"]
