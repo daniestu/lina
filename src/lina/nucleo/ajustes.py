@@ -73,6 +73,13 @@ ESQUEMA: dict = {
         "sensibilidad": (0.012, "float", (0.001, 0.5), N_("Volumen mínimo para considerar que hablas. Mídelo con:  lina manos-libres nivel")),
         "eco": ("auto", "opcion", ("auto", "no"), N_("auto: cancela el eco si está instalado. no: apagado.")),
         "parecido": (0.78, "float", (0.3, 1.0), N_("Lo parecido que tiene que sonar el nombre (0-1). Más bajo = acepta más variantes (y más falsos avisos).")),
+        "detector_voz": ("volumen", "opcion", ("volumen", "silero"), N_("Cómo corta el manos libres tus frases: volumen (el de siempre) o silero (un "
+                                                                        "detector de voz humana, en la CPU: con música o ruido de fondo, el trozo dura lo "
+                                                                        "que dura tu frase). Compáralos con:  lina probar-voz oye --detector los-dos")),
+        "bajar_al_oir_voz": (False, "bool", None, N_("true: si suena algo y el manos libres oye una voz, baja el sonido enseguida y lo vuelve a subir si no "
+                                                     "era para Lina (solo con detector_voz = silero).")),
+        "pista_temprana": (False, "bool", None, N_("true: si una frase dura más de 1,5 s, el manos libres mira antes si empieza con su nombre y pita sin "
+                                                   "esperar a que acabes.")),
         "fin_por_silencio": (True, "bool", None, N_("true: con el atajo basta una pulsación; deja de escucharte al quedarte callado (la segunda pulsación sigue "
                                                      "terminando antes). false: pulsa otra vez para terminar.")),
         "silencio_atajo": (1.0, "float", (0.5, 3.0), N_("Con fin_por_silencio: segundos callado que dan la frase por terminada. Mídelo con:  lina probar-voz silencio")),
@@ -155,6 +162,7 @@ PLANAS = {
     "sin_prefijo": ("activacion", "sin_prefijo"), "seguimiento": ("activacion", "seguimiento"), "espera_orden": ("activacion", "espera_orden"),
     "en_juegos": ("activacion", "en_juegos"), "sensibilidad": ("activacion", "sensibilidad"), "eco": ("activacion", "eco"),
     "parecido": ("activacion", "parecido"), "registro_ruido": ("privacidad", "registro_ruido"),
+    "detector_voz": ("activacion", "detector_voz"), "bajar_al_oir_voz": ("activacion", "bajar_al_oir_voz"), "pista_temprana": ("activacion", "pista_temprana"),
     **{k: ("interfaz", k) for k in ESQUEMA["interfaz"]},
 }
 

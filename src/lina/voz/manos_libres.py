@@ -60,6 +60,9 @@ PREDETERMINADOS = {
     "indicador_instalar": "si",   # si: si faltan paquetes para dibujarlo (gtk3, gtk-layer-shell…), los instala solo con el gestor de paquetes (repositorios oficiales)
     "indicador_juegos": "no",     # si: también se dibuja con un juego en primer plano (por defecto no, para no molestar jugando)
     "parecido": "0.78",           # lo parecido que tiene que sonar el nombre (0-1). Más bajo = acepta más variantes (y más falsos avisos)
+    "detector_voz": "volumen",    # V6: cómo se cortan las frases: volumen (de siempre) o silero (detector de voz humana, en la CPU)
+    "bajar_al_oir_voz": "no",     # V6: si suena algo y se oye una voz, bajar el sonido enseguida (y subirlo si no era para Lina). Solo con silero
+    "pista_temprana": "no",       # V6: si una frase dura más de 1,5 s, mirar antes si empieza con el nombre, para pitar sin esperar al final
 }
 
 # palabras que Whisper se inventa con ruido o silencio
@@ -506,6 +509,10 @@ class Segmentador:
     def umbral(self):
         return max(self.umbral_min, self.suelo * 3.0)
 
+    def actual(self):
+        """El audio del trozo en curso (vacío si no hay ninguno abierto)."""
+        return np.concatenate(self.seg) if self.en_voz and self.seg else np.zeros(0, dtype=np.float32)
+
     def alimentar(self, bloque):
         """Entrega un bloque. Devuelve la frase completa (array float32) cuando termina, o None."""
         b = np.asarray(bloque, dtype=np.float32).reshape(-1)
@@ -540,6 +547,109 @@ class Segmentador:
         return None
 
 
+class DetectorSilero:
+    """V6: la probabilidad de que lo que llega sea voz humana, con Silero VAD v6 (el modelo que trae faster-whisper; licencia MIT, en la CPU, un hilo),
+    bloque a bloque: guarda su estado y el contexto entre llamadas. Música, ruido y golpes dan poca probabilidad; una voz, mucha."""
+    MUESTRAS, CONTEXTO = 512, 64
+
+    def __init__(self, sesion=None):
+        if sesion is None:
+            import os
+
+            import onnxruntime
+            from faster_whisper.utils import get_assets_path
+            opciones = onnxruntime.SessionOptions()
+            opciones.inter_op_num_threads = opciones.intra_op_num_threads = 1
+            opciones.log_severity_level = 4
+            sesion = onnxruntime.InferenceSession(os.path.join(get_assets_path(), "silero_vad_v6.onnx"), providers=["CPUExecutionProvider"],
+                                                  sess_options=opciones)
+        self.sesion = sesion
+        self.reiniciar()
+
+    def reiniciar(self):
+        self.h = np.zeros((1, 1, 128), dtype=np.float32)
+        self.c = np.zeros((1, 1, 128), dtype=np.float32)
+        self.contexto = np.zeros(self.CONTEXTO, dtype=np.float32)
+        self.pendiente = np.zeros(0, dtype=np.float32)
+        self.ultima = 0.0
+
+    def prob(self, bloque):
+        """La probabilidad de voz del último tramo completo de 32 ms (los bloques de 30 ms se van juntando)."""
+        self.pendiente = np.concatenate([self.pendiente, np.asarray(bloque, dtype=np.float32).reshape(-1)])
+        while len(self.pendiente) >= self.MUESTRAS:
+            tramo, self.pendiente = self.pendiente[:self.MUESTRAS], self.pendiente[self.MUESTRAS:]
+            entrada = np.concatenate([self.contexto, tramo])[None, :]
+            salida, self.h, self.c = self.sesion.run(None, {"input": entrada, "h": self.h, "c": self.c})
+            self.ultima = float(np.ravel(salida)[0])
+            self.contexto = tramo[-self.CONTEXTO:]
+        return self.ultima
+
+
+class SegmentadorVoz(Segmentador):
+    """V6: como el Segmentador, pero lo que abre y cierra un trozo es la voz humana (Silero) y no el volumen: con música o ruido de fondo, el trozo dura
+    lo que dura tu frase en vez de llegar a los 15 s. Empieza tras 3 tramos seguidos con probabilidad ≥ 0,5 (con 0,5 s de antes, porque con mucho fondo
+    Silero tarda un poco en darla por voz) y acaba tras 0,6 s por debajo de 0,35."""
+
+    def __init__(self, detector, umbral_min=0.012, silencio_fin=0.6, max_seg=15.0, preroll=0.5, min_voz=0.25, prob_voz=0.5, prob_fin=0.35):
+        super().__init__(umbral_min, silencio_fin, max_seg, preroll, min_voz)
+        self.detector, self.prob_voz, self.prob_fin = detector, prob_voz, prob_fin
+
+    def reiniciar(self):
+        super().reiniciar()
+        if getattr(self, "detector", None) is not None:
+            self.detector.reiniciar()
+
+    def alimentar(self, bloque):
+        b = np.asarray(bloque, dtype=np.float32).reshape(-1)
+        p = self.detector.prob(b)
+        if not self.en_voz:
+            self.pre.append(b)
+            if p < self.prob_voz:
+                self.fuertes = 0
+                return None
+            self.fuertes += 1
+            if self.fuertes >= 3:
+                self.en_voz = True
+                self.seg = list(self.pre)
+                self.pre.clear()
+                self.voz = self.fuertes
+                self.silencio = 0
+            return None
+        self.seg.append(b)
+        if p >= self.prob_fin:
+            self.silencio = 0
+            self.voz += 1
+        else:
+            self.silencio += 1
+        if self.silencio >= self.bloques_silencio or len(self.seg) >= self.max_bloques:
+            audio = np.concatenate(self.seg)
+            voz = self.voz
+            self.seg, self.en_voz, self.fuertes, self.silencio, self.voz = [], False, 0, 0, 0
+            self.pre.clear()
+            return audio if voz >= self.min_voz else None
+        return None
+
+
+def crear_segmentador(cfg, log=print, detector=None):
+    """El detector de frases que piden tus ajustes (`activacion.detector_voz`). Si pides silero y no se puede cargar (falta onnxruntime o el modelo),
+    el de volumen de siempre, y se dice. → (segmentador, «silero»|«volumen»)."""
+    if str(cfg.valores.get("detector_voz", "volumen")).strip().lower() == "silero":
+        try:
+            return SegmentadorVoz(detector or DetectorSilero(), cfg.numero("sensibilidad")), "silero"
+        except Exception as e:
+            log(f"Manos libres: no puedo cargar Silero ({type(e).__name__}: {str(e)[:120]}); corto las frases por volumen")
+    return Segmentador(cfg.numero("sensibilidad")), "volumen"
+
+
+def silero_disponible():
+    """¿Se puede cargar Silero? (para  lina doctor). → (sí/no, motivo)."""
+    try:
+        DetectorSilero()
+        return True, ""
+    except Exception as e:
+        return False, f"{type(e).__name__}: {str(e)[:120]}"
+
+
 # ----------------------------------------------------------------------------------------------------------------------
 # El oyente
 # ----------------------------------------------------------------------------------------------------------------------
@@ -559,7 +669,10 @@ class ManosLibres:
         self.abrir_micro = abrir_micro
         self.pactl = pactl
         self.eco_activo = False
-        self.seg = Segmentador(self.cfg.numero("sensibilidad"))
+        self.seg, self.detector = crear_segmentador(self.cfg, log)
+        self._provisional = False         # V6: el sonido se bajó al oír una voz, antes de saber si era para Lina
+        self._pista_hecha = False         # V6: ya se miró el principio de este trozo
+        self._pitado = False              # V6: ya sonó el pitido de este trozo por la pista temprana
         self.cola = queue.Queue(maxsize=600)
         self.modo = None                  # None | "orden" (ha dicho el nombre y falta la orden)
         self.limite_orden = 0.0
@@ -677,6 +790,10 @@ class ManosLibres:
             self.t_config = ahora
             if self.cfg.recargar_si_cambio():
                 self.seg.umbral_min = self.cfg.numero("sensibilidad")
+                pedido = str(self.cfg.valores.get("detector_voz", "volumen")).strip().lower()
+                if pedido != self.detector:                     # V6: se cambió el detector de frases: el nuevo, sin reiniciar
+                    self._soltar_provisional()
+                    self.seg, self.detector = crear_segmentador(self.cfg, self.log)
                 self.log(f"Manos libres: configuración recargada (nombre «{self.cfg.nombre}», "
                          f"{'activo' if self.cfg.si('activo') else 'desactivado'})")
         if ahora - self.t_juego > 4 and not self.cfg.si("en_juegos") and self.cfg.si("activo"):
@@ -694,6 +811,12 @@ class ManosLibres:
             self._anotar_oye("sin_orden")
             self.pitido(400)
             self.silencio_hasta = self.reloj() + 0.35
+
+    def _pitar_si_no_pitado(self):
+        """El pitido de «te he oído», salvo que ya sonara por la pista temprana en este mismo trozo."""
+        if not self._pitado:
+            self.pitido(1000)
+        self._pitado = True
 
     def _nueva_peticion(self):
         self.log("")
@@ -764,6 +887,8 @@ class ManosLibres:
         motivo = self.pausa()
         if motivo:
             self.seg.reiniciar()
+            self._soltar_provisional()
+            self._pista_hecha = self._pitado = False
             if motivo != self.ultimo_motivo_pausa and motivo in ("juego", "modo privado"):
                 self.log(f"Manos libres en pausa ({motivo})")
             self.ultimo_motivo_pausa = motivo
@@ -773,8 +898,68 @@ class ManosLibres:
         if self.oye is not None and self.oye["voz"] is None and self.modo == "orden" and self.seg.en_voz:
             self.oye["voz"] = self.reloj()            # el detector la nota un poco después de que empieces: si acaso, cuenta de menos
         if frase is None:
+            if self.seg.en_voz:
+                self._bajar_al_oir_voz()
+                self._pista_temprana()
+            else:
+                self._soltar_provisional()                # el trozo se descartó (demasiado corto): si se bajó el sonido, vuelve
+                self._pista_hecha = self._pitado = False
             return None
-        return self.tratar_frase(frase)
+        texto = self.tratar_frase(frase)
+        self._pista_hecha = self._pitado = False
+        self._soltar_provisional()
+        return texto
+
+    # --- V6: avisar antes ---
+    def _bajar_al_oir_voz(self):
+        """Con `bajar_al_oir_voz` y el detector de voz humana: si suena algo y empiezas a hablar, el sonido baja ya, antes de saber si era para Lina."""
+        if self._provisional or self.modo == "orden" or self.detector != "silero" or not self.cfg.si("bajar_al_oir_voz"):
+            return
+        if getattr(self, "_sonido_bajado", False) or not self._suena_algo():
+            return
+        self._provisional = True
+        try:
+            self.a._bajar_sonido("manos libres")
+        except AttributeError:
+            pass
+
+    def _soltar_provisional(self):
+        """La bajada provisional, al terminar el trozo: si te oyó el nombre y espera la orden, el sonido sigue bajo (lo sube la espera de la orden al
+        acabar); si no, vuelve como estaba."""
+        if not self._provisional:
+            return
+        self._provisional = False
+        if self.modo == "orden":
+            self._sonido_bajado = True
+            return
+        try:
+            self.a._subir_sonido("manos libres")
+        except AttributeError:
+            pass
+
+    def _pista_temprana(self):
+        """Con `pista_temprana`: si el trozo pasa de 1,5 s, Whisper mira su principio en cuanto lo tiene; si empieza con el nombre, pita ya (y baja el
+        sonido), sin esperar al final. La orden se saca del trozo entero, como siempre."""
+        if self._pista_hecha or self.modo == "orden" or not self.cfg.si("pista_temprana"):
+            return
+        actual = self.seg.actual()
+        if len(actual) < int(1.5 * FRECUENCIA):
+            return
+        self._pista_hecha = True
+        try:
+            texto = (self.transcribir(actual[:int(1.5 * FRECUENCIA)]) or "").strip()
+        except Exception:
+            return
+        if texto and not es_ruido(texto) and buscar_activacion(texto, self.cfg)[0]:
+            self.log("Manos libres: te he oído el nombre al principio de la frase; aviso ya")
+            self.pitido(1000)
+            self._pitado = True
+            if not self._provisional and self._suena_algo():
+                self._provisional = True
+                try:
+                    self.a._bajar_sonido("manos libres")
+                except AttributeError:
+                    pass
 
     # --- lo que se hace con cada frase ---
     def tratar_frase(self, audio):
@@ -795,13 +980,13 @@ class ManosLibres:
             self.oye = {"t": self.reloj(), "bajado": None, "voz": None} if self._suena_algo() else None
             if orden:
                 self.log(f"Manos libres: me has llamado y has dicho «{orden}» (oído: «{texto}»)")
-                self.pitido(1000)
+                self._pitar_si_no_pitado()
                 self.silencio_hasta = self.reloj() + 0.35
                 self._anotar_oye("una_frase")
                 self.a.atender_manos_libres(orden)
             else:
                 self.log(f"Manos libres: me has llamado (oído: «{texto}»); espero tu orden")
-                self.pitido(1000)
+                self._pitar_si_no_pitado()
                 self.modo = "orden"
                 self.limite_orden = self.reloj() + 0.35 + self.cfg.numero("espera_orden")
                 self.silencio_hasta = self.reloj() + 0.35

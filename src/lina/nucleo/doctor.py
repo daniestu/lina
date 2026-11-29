@@ -90,6 +90,12 @@ class Sondas:
         from lina.nucleo import aislamiento as AIS
         return (AJ.actuales(log=lambda m: None).get("ia", "aislar"),) + tuple(AIS.disponible())
 
+    def detector_voz(self):
+        """V6: (detector pedido en activacion.detector_voz, ¿se puede cargar Silero?, por qué no). Carga el modelo, no abre el micrófono."""
+        from lina.voz import manos_libres as ML
+        pedido = AJ.actuales(log=lambda m: None).get("activacion", "detector_voz")
+        return (pedido,) + (ML.silero_disponible() if pedido == "silero" else (True, ""))
+
     def boton(self):
         """A17: (motivo, ajuste leído) del botón que activa a Lina. Solo lee /sys y el ajuste: no abre ningún dispositivo."""
         from lina.nucleo import boton as BOT
@@ -324,6 +330,16 @@ def comprobar(s=None, red=False):
         else:
             a(MAL, titulo, T("si, pero no se puede: {motivo}. Solo se ejecuta lo que solo lee y lo inocuo", motivo=motivo),
               T("lina config poner ia.aislar auto   (o instala bubblewrap)"))
+    det = _seguro(getattr(s, "detector_voz", lambda: None))
+    if isinstance(det, tuple):
+        pedido, puede, motivo = det
+        if pedido != "silero":
+            a(OK, T("Manos libres: cómo corta tus frases"), T("por volumen (el de siempre)"))
+        elif puede:
+            a(OK, T("Manos libres: cómo corta tus frases"), T("silero (detector de voz humana)"))
+        else:
+            a(AVISO, T("Manos libres: cómo corta tus frases"), T("pides silero, pero no se puede cargar ({motivo}): corta por volumen", motivo=motivo),
+              T("lina config poner activacion.detector_voz volumen"))
     bot = _seguro(getattr(s, "boton", lambda: None))
     if isinstance(bot, tuple) and bot[0] != "apagado":
         from lina.nucleo import boton as BOT

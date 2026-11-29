@@ -31,6 +31,8 @@ def decir_falso(texto, modelo, locutor=None, escala=1.0):
     silencio = np.zeros(int(0.2 * F), dtype=np.float32)
     if modelo == "mala":
         cuerpo = tono(TONOS["oye"], 4.0)
+    elif modelo == "sorda" and texto.startswith("Oye "):
+        cuerpo = tono(TONOS["tele"], 0.6)                                     # el nombre le sale tan mal que Whisper no oye nada
     elif texto.startswith("Oye "):
         cuerpo = tono(TONOS["oye"], 0.6 * escala)
     elif texto.rstrip(".").lower() in PO.ORDENES:
@@ -192,13 +194,13 @@ def test_el_banco_no_escribe_ajustes_ni_toca_el_volumen(cfg):
 def test_orden_entendida_y_resumen():
     assert PO.orden_entendida("qué hora es", ["Que hora es"]) and not PO.orden_entendida("pon música", ["para la música"])
     r = PO.resumen([{"detectado": True, "latencia": x, "entendida": True} for x in (1.0, 2.0, 3.0)] + [{"detectado": False, "latencia": None, "entendida": False}])
-    assert r == {"n": 4, "detectados": 3, "pc": 75.0, "mediana": 2.0, "p90": 3.0, "entendidas": 3}
+    assert r == {"n": 4, "detectados": 3, "pc": 75.0, "mediana": 2.0, "p90": 3.0, "entendidas": 3, "bajada": None}
 
 
 def test_las_trampas_dicen_cual_activo_y_con_que_texto(cfg, banco):
     import random
-    activaciones, puestas = PO.trampas_en(whisper_falso, cfg, PO.trampas(VOCES, decir_falso), None, None, 3.0, 0.0075, random.Random(1))
-    assert puestas == 12 and activaciones
+    activaciones, puestas, bajadas = PO.trampas_en(whisper_falso, cfg, PO.trampas(VOCES, decir_falso), None, None, 3.0, 0.0075, random.Random(1))
+    assert puestas == 12 and activaciones and bajadas == 0                   # sin nada sonando, no se baja el volumen
     assert all(a["frases"] == ["línea dos, por favor"] or a["frases"] == ["oye, la línea está ocupada"] for a in activaciones)
     assert all("línea" in a["texto"] for a in activaciones)
 
@@ -242,7 +244,10 @@ def test_principal_digital_guarda_el_detalle_y_dice_de_donde_sale_el_nivel(cfg, 
     assert datos["contexto"]["nivel_voz"] == 0.2 and "detalle" in datos and datos["contexto"]["voces"] == ["a"]
     texto = guardados[1].read_text()
     assert "Voz a 0.200" in texto and "valor de referencia" in texto and "Desglose de «sin fondo»" in texto and "pesa más la medida acústica" in texto
-    assert "Frases trampa que activaron" in texto and "línea dos" in texto
+    assert "Trampas dudosas" in texto and "«línea dos, por favor» → «línea dos, por favor»" in texto and "Trampas reales" in texto
+    assert "de trampas reales: 0" in texto and "Criterios aprobados" in texto
+    assert datos["contexto"]["trampas"]["línea dos, por favor"]["clase"] == "dudosa"
+    assert datos["contexto"]["trampas"]["Elena, ven un momento"]["clase"] == "real"
 
 
 def test_solo_sin_fondo(cfg, banco, monkeypatch):
@@ -450,3 +455,62 @@ def test_lina_manos_libres_nivel_guarda_solo_dos_numeros(tmp_path, monkeypatch):
     assert set(json.loads((tmp_path / "nivel_voz.json").read_text())) == {"dia", "voz", "ruido"}
     (tmp_path / "nivel_voz.json").write_text("roto")
     assert ML.leer_nivel() is None
+
+
+# ---------------------------------------------------------------- lo que Whisper entiende sin fondo, y las variantes
+def test_una_voz_cuyo_nombre_no_entiende_whisper_se_descarta_salvo_que_se_pidan_todas(cfg):
+    buenas, malas = PO.voces_entendidas("lina", [("a", None), ("sorda", None)], decir_falso, whisper_falso, cfg)
+    assert buenas == [("a", None)] and malas[0][0] == "sorda" and "ni sin fondo" in malas[0][1]
+
+
+def test_las_trampas_se_separan_en_dudosas_y_reales(cfg):
+    clases = PO.clasificar_trampas(PO.trampas(VOCES, decir_falso), whisper_falso, cfg)
+    assert {t for t, c in clases.items() if c["clase"] == "dudosa"} == {"oye, la línea está ocupada", "línea dos, por favor"}
+    cuentas = PO.por_frase({"sin fondo": [{"frases": ["línea dos, por favor"], "texto": "x"}] * 3, "ruido +0 dB": [{"frases": ["línea dos, por favor"], "texto": "x"}]}, clases)
+    assert cuentas["línea dos, por favor"] == {"sin fondo": 3, "ruido +0 dB": 1} and cuentas["Elena, ven un momento"] == {}
+
+
+def test_las_variantes(monkeypatch):
+    assert PO._variantes([]) == [("volumen", False)]
+    assert PO._variantes(["--detector", "los-dos"]) == [("volumen", False), ("silero", False)]
+    assert PO._variantes(["--detector", "silero", "--pista", "las-dos"]) == [("silero", False), ("silero", True)]
+    assert PO._variantes(["--detector", "otro"]) is None
+
+
+class SileroFalso:
+    """Un detector de voz simulado: «voz» es todo lo que suena por encima de 0,02, sea el tono que sea (los tonos de este banco)."""
+    def __init__(self, *a, **k):
+        self.ultima = 0.0
+
+    def reiniciar(self):
+        self.ultima = 0.0
+
+    def prob(self, bloque):
+        self.ultima = 0.9 if PO.rms(bloque) > 0.02 else 0.05
+        return self.ultima
+
+
+def test_con_los_dos_detectores_mismas_entradas_y_una_tabla(cfg, banco, monkeypatch):
+    monkeypatch.setattr(PO, "config_de_medida", lambda c=None: cfg)
+    monkeypatch.setattr(PO, "TRAMPAS_MIN", 0.5)
+    monkeypatch.setattr(ML, "DetectorSilero", SileroFalso)
+    dicho = []
+    assert PO.principal(["--detector", "los-dos", "--etiqueta", "despues"], salida=dicho.append, cargar_whisper=lambda s: whisper_falso, voces=VOCES,
+                        decir=decir_falso, nivel_guardado={}) == 0
+    nombres = sorted(p.name for p in (banco / "estado").glob("*.json"))
+    assert any("despues-volumen" in n for n in nombres) and any("despues-silero" in n for n in nombres)
+    assert any("Comparación, con las mismas entradas" in d for d in dicho)
+    silero = json.loads(next((banco / "estado").glob("*despues-silero.json")).read_text())
+    assert silero["detector"] == "silero" and silero["condiciones"]["sin fondo"]["detectados"] == 4
+    assert silero["condiciones"]["ruido +0 dB"]["bajada"] is not None             # con algo sonando y silero, la bajada temprana se apunta
+    assert cfg.valores["detector_voz"] == "silero"                                  # solo en memoria: cfg.guardar revienta si se llama
+
+
+def test_con_silero_el_trozo_dura_lo_que_la_frase(cfg, banco, monkeypatch):
+    import random
+    monkeypatch.setattr(ML, "DetectorSilero", SileroFalso)
+    PO.con_detector(cfg, "silero")
+    fondo = PO.ruido("rosa", 120) * 0.0                                             # el silero simulado solo ve energía: fondo callado
+    e = [x for x in PO.ensayos("lina", VOCES * 3, decir_falso) if x["forma"] == "una_frase"][0]
+    fila = PO.una(e, whisper_falso, cfg, fondo, 10, 0.0075, random.Random(2))
+    assert fila["detectado"] and fila["latencia"] < 2.0

@@ -70,12 +70,15 @@ TELE = ("Buenas noches, estas son las noticias de la tarde.", "El tiempo para ma
         "Los mercados han cerrado la semana con pocas variaciones.", "Seguimos después de la publicidad, no se vayan.")
 
 AYUDA = N_("""lina probar-voz oye [--musica RUTA] [--etiqueta NOMBRE] [--nivel-voz N] [--ruido-sala N] [--trampas-min N] [--solo sin-fondo]
+                    [--detector volumen|silero|los-dos] [--pista si|no|las-dos] [--todas-las-voces]
     Mide cuántas veces no se entera el manos libres de «Oye Lina» con música, ruido o una tele de fondo, y cuánto tarda en avisar. Las frases las dice
     Piper (nunca tu voz); sin IA ni red; no cambia ningún ajuste ni ejecuta órdenes. --musica: un archivo tuyo de música para el fondo (no sale del
     equipo ni se guarda mezclado). --etiqueta: el nombre con que se guarda el resultado («antes», «despues»…). --nivel-voz y --ruido-sala: la altura
     de tu voz y del ruido de tu sala, como las da  lina manos-libres nivel  (si no las das, usa lo último que midió, o 0,2 y 0,0075).
-    --solo sin-fondo: solo la referencia (sin fondo, voz baja y trampas sin fondo), en unos minutos.
-lina probar-voz oye --acustico --salida NOMBRE [--etiqueta NOMBRE]
+    --solo sin-fondo: solo la referencia (sin fondo, voz baja y trampas sin fondo), en unos minutos. --detector: cómo se cortan las frases (con
+    los-dos, los dos sobre las mismas entradas, y una tabla que los compara); --pista: con o sin la pista temprana. --todas-las-voces: no descarta
+    las voces cuyo nombre no entiende Whisper (para repetir una medida hecha antes de que se descartaran).
+lina probar-voz oye --acustico --salida NOMBRE [--etiqueta NOMBRE] [--detector …] [--pista …] [--todas-las-voces]
     Igual, pero las frases salen por la salida de audio NOMBRE (una que no sea la predeterminada) mientras suena tu música, y escucha tu micrófono de
     siempre. Para el servicio de Lina mientras mide y lo vuelve a arrancar. Lo que oye el micrófono no se guarda.
 lina probar-voz oye salidas      las salidas de audio que hay (y cuál es la predeterminada)
@@ -322,8 +325,8 @@ class _AsistenteDeMedida:
     interrumpiendo = False
     modo_privado = False
 
-    def __init__(self):
-        self.ordenes = []
+    def __init__(self, reloj=lambda: 0.0):
+        self.ordenes, self.bajadas, self.subidas, self.reloj = [], [], [], reloj
 
     def atender_manos_libres(self, texto):
         self.ordenes.append(texto)
@@ -332,10 +335,10 @@ class _AsistenteDeMedida:
         return False
 
     def _bajar_sonido(self, dueno=""):
-        pass
+        self.bajadas.append(self.reloj())                  # solo se apunta: el volumen no se toca
 
     def _subir_sonido(self, dueno=""):
-        pass
+        self.subidas.append(self.reloj())
 
 
 def config_de_medida(cfg=None):
@@ -347,21 +350,22 @@ def config_de_medida(cfg=None):
     return cfg
 
 
-def oyente(transcribir, cfg, reloj, pitidos, asistente=None):
-    """Un ManosLibres de verdad, con su detector de frases de siempre, pero sin micrófono, sin pitidos ni cambios de volumen reales."""
-    a = asistente or _AsistenteDeMedida()
+def oyente(transcribir, cfg, reloj, pitidos, asistente=None, suena=False):
+    """Un ManosLibres de verdad, con el detector de frases que diga `cfg` (volumen o silero), pero sin micrófono, sin pitidos ni cambios de volumen
+    reales: las bajadas de volumen se apuntan. `suena`: si hay algo sonando (hace falta para la bajada temprana)."""
+    a = asistente or _AsistenteDeMedida(reloj)
     ml = ML.ManosLibres(a, transcribir, log=lambda m: None, pitido=lambda f: pitidos.append((f, reloj())), reloj=reloj, cfg=cfg,
                         pactl=lambda *x, **k: "")
     ml._sonido_en_espera_de_orden = lambda: None              # el volumen no se toca (y sin hilos de temporizador)
-    ml._suena_algo = lambda: False
+    ml._suena_algo = lambda: suena
     ml.t_config = float("inf")
     return ml, a
 
 
-def pasar(audio, transcribir, cfg, parar_al_activar=True, orden=None, fin_nombre=0.0, fondo_extra=None):
+def pasar(audio, transcribir, cfg, parar_al_activar=True, orden=None, fin_nombre=0.0, fondo_extra=None, suena=False):
     """El audio por el manos libres, en bloques de 30 ms, con el reloj del audio más lo que tarda Whisper. Si se da `orden` (en dos tiempos), se dice
     REACCION_S después del primer pitido de activación, llegue cuando llegue (como una persona, que espera a oírlo); sin pitido en ESPERA_PITIDO_S, no.
-    `fondo_extra(n)` da más fondo si hace falta alargar el audio para que quepa la orden. → {pitidos, ordenes, trozos [{ini, fin, texto, activa}]}."""
+    `fondo_extra(n)` da más fondo si hace falta alargar el audio para que quepa la orden. → {pitidos, ordenes, bajadas, trozos [{ini, fin, texto, activa}]}."""
     audio = np.array(audio, dtype=np.float32)
     tiempo = {"audio": 0.0, "whisper": 0.0}
     pitidos, trozos = [], []
@@ -377,7 +381,7 @@ def pasar(audio, transcribir, cfg, parar_al_activar=True, orden=None, fin_nombre
             tiempo["whisper"] += time.perf_counter() - t0
         trozos.append({"ini": round(tiempo["audio"] - len(x) / F, 2), "fin": round(tiempo["audio"], 2), "texto": texto, "activa": False})
         return texto
-    ml, a = oyente(medido, cfg, reloj, pitidos)
+    ml, a = oyente(medido, cfg, reloj, pitidos, suena=suena)
     dicha = orden is None
     i = 0
     while i + BLOQUE <= len(audio):
@@ -399,7 +403,7 @@ def pasar(audio, transcribir, cfg, parar_al_activar=True, orden=None, fin_nombre
         i += BLOQUE
         if parar_al_activar and a.ordenes:
             break
-    return {"pitidos": pitidos, "ordenes": a.ordenes, "trozos": trozos}
+    return {"pitidos": pitidos, "ordenes": a.ordenes, "trozos": trozos, "bajadas": a.bajadas}
 
 
 def orden_entendida(esperada, oidas):
@@ -423,8 +427,9 @@ def resumen(filas):
     n = len(filas)
     det = [f for f in filas if f["detectado"]]
     lat = [f["latencia"] for f in det if f["latencia"] is not None]
+    bajadas = [f["bajada"] for f in filas if f.get("bajada") is not None]
     return {"n": n, "detectados": len(det), "pc": round(100 * len(det) / n, 1) if n else None, "mediana": _mediana(lat), "p90": _p90(lat),
-            "entendidas": sum(1 for f in filas if f["entendida"])}
+            "entendidas": sum(1 for f in filas if f["entendida"]), "bajada": _mediana(bajadas)}
 
 
 def por_que(fila, ini_nombre, fin_nombre):
@@ -452,12 +457,13 @@ def una(e, transcribir, cfg, fondo, db, nivel_sala, azar):
         return extra + sala(k, nivel_sala, semilla + 1)
     mezcla = mezcla + sala(n, nivel_sala, semilla)
     r = pasar(mezcla, transcribir, cfg, orden=None if e["forma"] == "una_frase" else e["resto"], fin_nombre=antes + e["fin_nombre"],
-              fondo_extra=mas_fondo)
+              fondo_extra=mas_fondo, suena=fondo is not None)
     fin_nombre = antes + e["fin_nombre"]
     activa = [t for f, t in r["pitidos"] if f == 1000 and t >= antes]
     fila = {"voz": e["voz"], "velocidad": e["velocidad"], "forma": e["forma"], "orden": e["orden"], "detectado": bool(activa),
             "latencia": (round(activa[0] - fin_nombre, 3) if activa else None), "entendida": orden_entendida(e["orden"], r["ordenes"]),
-            "trozos": r["trozos"], "oidas": list(r["ordenes"])}
+            "trozos": r["trozos"], "oidas": list(r["ordenes"]),
+            "bajada": (round(r["bajadas"][0] - antes, 3) if r["bajadas"] else None)}       # desde que empieza la frase
     fila["fallo"] = por_que(fila, antes, fin_nombre)
     return fila
 
@@ -478,13 +484,13 @@ def trampas_en(transcribir, cfg, frases_trampa, fondo, db, minutos, nivel_sala, 
         r_voz = float(np.mean([rms(v) for _, v in frases_trampa]))
         mezcla += trozo(fondo, azar.randrange(len(fondo)), n) * (r_voz / (10 ** (db / 20)))
     mezcla += sala(n, nivel_sala, azar.randrange(1 << 30))
-    r = pasar(mezcla, transcribir, cfg, parar_al_activar=False)
+    r = pasar(mezcla, transcribir, cfg, parar_al_activar=False, suena=fondo is not None)
     activaciones = []
     for tr in r["trozos"]:
         if tr["activa"]:
             sonaban = [txt for a, b, txt in puestas if a <= tr["fin"] and b >= tr["ini"]]
             activaciones.append({"frases": sonaban, "texto": tr["texto"]})
-    return activaciones, len(puestas)
+    return activaciones, len(puestas), len(r["bajadas"])
 
 
 def desglose(filas):
@@ -500,10 +506,25 @@ def desglose(filas):
     return salida
 
 
+def con_detector(cfg, detector="volumen", pista=False):
+    """`cfg` con el detector de frases y la pista temprana pedidos, solo en memoria. Con silero, la bajada temprana va encendida para poder medirla
+    (en el banco solo se apunta: no cambia lo que se oye)."""
+    cfg.valores["detector_voz"] = detector
+    cfg.valores["bajar_al_oir_voz"] = "si" if detector == "silero" else "no"
+    cfg.valores["pista_temprana"] = "si" if pista else "no"
+    return cfg
+
+
+def nombre_variante(detector, pista):
+    return detector + (" + pista" if pista else "")
+
+
 def medir_digital(transcribir, cfg, frases, frases_trampa, fondos_, minutos_trampa=TRAMPAS_MIN, nivel_sala=RUIDO_SALA, solo_sin_fondo=False,
-                  avance=lambda t: None, semilla=SEMILLA):
-    """→ {"condiciones": {clave: resumen}, "falsas": {clave: [activaciones, minutos]}, "desglose": {clave: …}, "detalle": {"frases": {clave: filas},
-    "trampas": {clave: activaciones}}}. Lo del detalle es solo de audio sintético."""
+                  avance=lambda t: None, semilla=SEMILLA, detector="volumen", pista=False):
+    """→ {"condiciones": {clave: resumen}, "falsas": {clave: [activaciones, minutos, frases puestas, bajadas]}, "desglose": {clave: …},
+    "detalle": {"frases": {clave: filas}, "trampas": {clave: activaciones}}}. Lo del detalle es solo de audio sintético. Con la misma semilla, las mismas
+    mezclas sea cual sea el detector."""
+    con_detector(cfg, detector, pista)
     azar = random.Random(semilla)
     condiciones, desgloses, detalle_frases = {}, {}, {}
     planes = [(T("sin fondo"), frases, None, None), (T("sin fondo, voz baja"), bajar(frases, VOZ_BAJA), None, None)]
@@ -518,10 +539,56 @@ def medir_digital(transcribir, cfg, frases, frases_trampa, fondos_, minutos_tram
     if not solo_sin_fondo:
         planes_t += [(f"{nombre} {db:+d} dB", f, db) for nombre, f in fondos_.items() for db in NIVELES_TRAMPA_DB]
     for clave, fondo, db in planes_t:
-        activaciones, puestas = trampas_en(transcribir, cfg, frases_trampa, fondo, db, minutos_trampa, nivel_sala, azar)
-        falsas[clave], detalle_trampas[clave] = [len(activaciones), minutos_trampa, puestas], activaciones
+        activaciones, puestas, bajadas = trampas_en(transcribir, cfg, frases_trampa, fondo, db, minutos_trampa, nivel_sala, azar)
+        falsas[clave], detalle_trampas[clave] = [len(activaciones), minutos_trampa, puestas, bajadas], activaciones
         avance(T("  trampas, {clave}: {n} activaciones", clave=clave, n=len(activaciones)))
     return {"condiciones": condiciones, "falsas": falsas, "desglose": desgloses, "detalle": {"frases": detalle_frases, "trampas": detalle_trampas}}
+
+
+# ======================================================================================== antes de medir: lo que Whisper entiende sin fondo
+def _limpia(audio):
+    """La frase con medio segundo de silencio a cada lado, como la oiría Whisper sola."""
+    pausa = np.zeros(int(0.5 * F), dtype=np.float32)
+    return np.concatenate([pausa, np.asarray(audio, dtype=np.float32), pausa])
+
+
+def voces_entendidas(nombre, voces, decir, transcribir, cfg, nivel=NIVEL_VOZ):
+    """([voces], [(voz, motivo)]): una voz con la que Whisper no entiende el nombre ni sin fondo (en 2 de las 3 velocidades o más, mirando «Oye
+    Nombre.» sola) no sirve de referencia: se descarta y se dice, con lo que oyó. Es lo mismo sea cual sea el detector de frases."""
+    buenas, malas = [], []
+    for voz in voces:
+        oidos, fallos = [], 0
+        for escala in VELOCIDADES:
+            a = recortar(decir(f"Oye {nombre.capitalize()}.", *voz, escala))
+            texto = (transcribir(_limpia(a * (nivel / (p90(a) or 1.0)))) or "").strip()
+            oidos.append(texto)
+            if not ML.buscar_activacion(texto, cfg)[0]:
+                fallos += 1
+        if fallos >= 2:
+            malas.append((nombre_de_voz(voz), T("Whisper no le entiende el nombre ni sin fondo: «{oido}»", oido=" | ".join(oidos)[:120])))
+        else:
+            buenas.append(voz)
+    return buenas, malas
+
+
+def clasificar_trampas(frases_trampa, transcribir, cfg):
+    """{frase: {"clase": «dudosa»|«real», "limpia": lo que transcribe Whisper de ella sola}}. Dudosa: lo transcrito, sin fondo, ya activa a Lina (lleva
+    el nombre o algo casi idéntico, como «línea» o «Lina ya…»); entonces activarla dice algo de la tolerancia del nombre, no del ruido. Real: no."""
+    salida = {}
+    for texto, audio in frases_trampa:
+        limpia = (transcribir(_limpia(audio)) or "").strip()
+        salida[texto] = {"clase": "dudosa" if ML.buscar_activacion(limpia, cfg)[0] else "real", "limpia": limpia}
+    return salida
+
+
+def por_frase(detalle_trampas, clases):
+    """{frase: {condición: activaciones}}, con las frases en el orden de TRAMPAS."""
+    salida = {t: {} for t in clases}
+    for clave, activaciones in detalle_trampas.items():
+        for a in activaciones:
+            for f in a["frases"]:
+                salida.setdefault(f, {})[clave] = salida.get(f, {}).get(clave, 0) + 1
+    return salida
 
 
 # ======================================================================================== el modo acústico
@@ -611,13 +678,14 @@ def _wav_de(audio):
 
 
 def medir_acustico(transcribir, cfg, frases, frases_trampa, salida_audio, abrir_micro=None, ejecutar=subprocess.run, reloj=time.time, salida=print,
-                   semilla=SEMILLA):
+                   semilla=SEMILLA, detector="volumen", pista=False):
     """Con el micrófono de verdad (el predeterminado, sea cual sea) y las frases por `salida_audio`. En dos tiempos, la orden se pone REACCION_S después
-    del pitido (si lo hay). → {"condiciones", "falsas"} por volumen de la frase. Nada de lo que llega del micrófono se guarda, ni lo transcrito."""
+    del pitido (si lo hay). → {"condiciones", "falsas"} por volumen de la frase. Nada de lo que llega del micrófono se guarda, ni lo transcrito. La
+    bajada temprana del volumen se apunta pero no se hace (el banco no toca el volumen): lo que oye el micrófono es siempre con la música a tu volumen."""
     import queue
     cola: queue.Queue = queue.Queue(maxsize=2000)
     pitidos: list = []
-    ml, a = oyente(transcribir, cfg, reloj, pitidos)
+    ml, a = oyente(transcribir, con_detector(cfg, detector, pista), reloj, pitidos, suena=True)
     parar = threading.Event()
 
     def trabajar():
@@ -681,8 +749,36 @@ def _seg(x):
     return "—" if x is None else f"{x:.2f} s"
 
 
+CRITERIO = {"pc": 90.0, "mediana": 1.5, "p90": 2.5}    # los aprobados (2026-11-28): detectado, y nombre→pitido
+
+
+def condicion_de_criterio(condiciones):
+    """La fila con la que se aproxima tu música a tu volumen, en digital: música a 0 dB (o ruido a 0 dB si no hay música)."""
+    for clave in ("música +0 dB", "ruido +0 dB"):
+        if clave in condiciones:
+            return clave
+    return None
+
+
+def criterios(datos, clases):
+    """[(qué, valor, ¿cumple?)] de los criterios aprobados. Las activaciones falsas cuentan solo las de trampas reales (las dudosas dicen algo de la
+    tolerancia del nombre, no del ruido: se deciden aparte)."""
+    salida = []
+    clave = condicion_de_criterio(datos["condiciones"])
+    if clave:
+        r = datos["condiciones"][clave]
+        salida.append((T("detectado en «{c}» ≥ 90 %", c=clave), f"{r['pc']} %", r["pc"] is not None and r["pc"] >= CRITERIO["pc"]))
+        salida.append((T("mediana nombre→pitido ≤ 1,5 s"), _seg(r["mediana"]), r["mediana"] is not None and r["mediana"] <= CRITERIO["mediana"]))
+        salida.append((T("p90 nombre→pitido ≤ 2,5 s"), _seg(r["p90"]), r["p90"] is not None and r["p90"] <= CRITERIO["p90"]))
+    reales = sum(n for frase, conds in por_frase((datos.get("detalle") or {}).get("trampas") or {}, clases).items()
+                 if clases.get(frase, {}).get("clase") == "real" for n in conds.values())
+    salida.append((T("activaciones falsas con trampas reales = 0"), str(reales), reales == 0))
+    return salida
+
+
 def informe(modo, datos, etiqueta, detector="volumen", contexto=None):
     contexto = contexto or {}
+    clases = contexto.get("trampas") or {}
     nombre_modo = T("digital") if modo == "digital" else T("acústico")
     lineas = [T("«Oye Lina» · modo {modo} · detector de frases: {detector} · {etiqueta}", modo=nombre_modo, detector=detector, etiqueta=etiqueta)]
     if contexto.get("nivel_voz") is not None:
@@ -690,16 +786,35 @@ def informe(modo, datos, etiqueta, detector="volumen", contexto=None):
                         de=contexto.get("de_voz", ""), r=f"{contexto['ruido_sala']:.4f}", de_r=contexto.get("de_ruido", "")))
     for voz, motivo in contexto.get("descartadas", []):
         lineas.append(T("Voz descartada: {voz} ({motivo})", voz=voz, motivo=motivo))
-    lineas += ["", T("Condición                  detectado        nombre→pitido (mediana · p90)   orden entendida")]
+    con_bajada = any(r.get("bajada") is not None for r in datos["condiciones"].values())
+    lineas += ["", T("Condición                  detectado        nombre→pitido (mediana · p90)   orden entendida")
+               + (T("   inicio→bajada") if con_bajada else "")]
     for clave, r in datos["condiciones"].items():
         pc = "—" if r["pc"] is None else f"{r['pc']:5.1f} %"
-        lineas.append(f"{clave:26} {r['detectados']:3d}/{r['n']:<3d} {pc}   {_seg(r['mediana'])} · {_seg(r['p90'])}{'':10}{r['entendidas']:3d}/{r['n']}")
+        lineas.append(f"{clave:26} {r['detectados']:3d}/{r['n']:<3d} {pc}   {_seg(r['mediana'])} · {_seg(r['p90'])}{'':10}{r['entendidas']:3d}/{r['n']}"
+                      + (f"   {_seg(r.get('bajada'))}" if con_bajada else ""))
     lineas.append("")
     total_n = sum(v[0] for v in datos["falsas"].values())
     total_m = sum(v[1] for v in datos["falsas"].values())
-    lineas.append(T("Activaciones falsas con frases trampa: {n} en {m:.0f} minutos", n=total_n, m=total_m))
+    detalle = datos.get("detalle") or {}
+    cuentas = por_frase(detalle.get("trampas") or {}, clases)
+    reales = sum(n for f, c in cuentas.items() if clases.get(f, {}).get("clase") == "real" for n in c.values())
+    lineas.append(T("Activaciones falsas con frases trampa: {n} en {m:.0f} minutos", n=total_n, m=total_m)
+                  + (T(" · de trampas reales: {r} · de dudosas: {d}", r=reales, d=total_n - reales) if clases and detalle else ""))
     for clave, v in datos["falsas"].items():
-        lineas.append(T("  {clave}: {n} de {p} frases trampa ({m:.0f} min)", clave=f"{clave:22}", n=v[0], p=v[2] if len(v) > 2 else "?", m=v[1]))
+        bajadas = (T(" · {b} bajadas de volumen", b=v[3]) if len(v) > 3 and v[3] else "")
+        lineas.append(T("  {clave}: {n} de {p} frases trampa ({m:.0f} min)", clave=f"{clave:22}", n=v[0], p=v[2] if len(v) > 2 else "?", m=v[1]) + bajadas)
+    if clases and detalle:
+        conds = list(datos["falsas"])
+        for titulo, clase in ((T("Trampas dudosas (sin fondo, Whisper ya las transcribe con el nombre o algo casi idéntico):"), "dudosa"),
+                              (T("Trampas reales (sin fondo no activan):"), "real")):
+            lineas += ["", titulo]
+            for frase, c in clases.items():
+                if c["clase"] != clase:
+                    continue
+                cuenta = cuentas.get(frase, {})
+                fila = " · ".join(f"{k} {cuenta.get(k, 0)}" for k in conds)
+                lineas.append(f"  «{frase}» → «{c['limpia'][:60]}»: {sum(cuenta.values())}   ({fila})")
     for clave, d in (datos.get("desglose") or {}).items():
         if not clave.startswith(T("sin fondo")):
             continue
@@ -708,18 +823,16 @@ def informe(modo, datos, etiqueta, detector="volumen", contexto=None):
             lineas.append(f"  {titulo}: " + " · ".join(f"{k} {d0}/{n}" for k, (d0, n) in d[campo].items()))
         lineas.append("  " + T("no detectadas: {a} sin trozo (el detector por volumen no lo abrió), {b} con trozo pero sin nombre reconocido en lo transcrito",
                                a=d["fallos"]["sin_trozo"], b=d["fallos"]["sin_nombre"]))
-    detalle = datos.get("detalle") or {}
     fallos = [(c, f) for c, fs in (detalle.get("frases") or {}).items() if c.startswith(T("sin fondo")) for f in fs if not f["detectado"]]
     if fallos:
         lineas += ["", T("Lo que transcribió Whisper en las no detectadas sin fondo (audio sintético):")]
         for c, f in fallos[:30]:
             textos = " | ".join(t["texto"] for t in f["trozos"]) or "—"
             lineas.append(f"  [{c}] {f['voz']}@{f['velocidad']} {f['forma']}: «{textos[:140]}»")
-    activadas = [(c, a) for c, acts in (detalle.get("trampas") or {}).items() for a in acts]
-    if activadas:
-        lineas += ["", T("Frases trampa que activaron, con lo que transcribió Whisper:")]
-        for c, a in activadas[:40]:
-            lineas.append(f"  [{c}] {' + '.join(a['frases']) or '—'} → «{a['texto'][:140]}»")
+    if modo == "digital" and clases:
+        lineas += ["", T("Criterios aprobados (en digital, «música +0 dB» solo aproxima tu volumen; decide la medida acústica):")]
+        for que, valor, cumple in criterios(datos, clases):
+            lineas.append(f"  {'✔' if cumple else '✘'} {que}: {valor}")
     lineas.append("")
     if modo == "digital":
         lineas.append(T("Digital: mide el detector con mezclas hechas por código; el nivel de 0 dB solo se aproxima a tu volumen real. Para decidir pesa más "
@@ -727,6 +840,21 @@ def informe(modo, datos, etiqueta, detector="volumen", contexto=None):
     else:
         lineas.append(T("Acústico: pasa por la sala, tu micrófono y la cancelación de eco de verdad, con tu música a tu volumen. Es la que más pesa para "
                         "decidir. El tiempo incluye lo que tarda en empezar a sonar la frase (unas décimas)."))
+    return "\n".join(lineas)
+
+
+def comparar(resultados):
+    """Una tabla con las variantes una al lado de otra (las mismas entradas): detectado y nombre→pitido por condición."""
+    nombres = [n for n, _ in resultados]
+    lineas = [T("Comparación, con las mismas entradas: detectado · mediana nombre→pitido"), "", f"{'':26}" + "".join(f"{n:>26}" for n in nombres)]
+    for clave in resultados[0][1]["condiciones"]:
+        celdas = []
+        for _, d in resultados:
+            r = d["condiciones"].get(clave) or {}
+            pc = "—" if r.get("pc") is None else f"{r['pc']:.0f} %"
+            celdas.append(f"{pc} · {_seg(r.get('mediana'))}")
+        lineas.append(f"{clave:26}" + "".join(f"{c:>26}" for c in celdas))
+    lineas.append(f"{T('activaciones falsas'):26}" + "".join(f"{sum(v[0] for v in d['falsas'].values()):>26}" for _, d in resultados))
     return "\n".join(lineas)
 
 
@@ -831,12 +959,26 @@ def principal(argv, salida=print, entrada=input, cargar_whisper=None, ejecutar=s
     if not buenas:
         salida(T("Ninguna voz de Piper sintetiza bien estas frases: no mido."))
         return 1
+    variantes = _variantes(argv)
+    if variantes is None:
+        salida(T("--detector va con volumen, silero o los-dos; --pista, con si, no o las-dos."))
+        return 2
     nivel_voz, de_voz, ruido_sala, de_ruido = alturas(argv, nivel_guardado)
-    contexto = {"nivel_voz": nivel_voz, "de_voz": de_voz, "ruido_sala": ruido_sala, "de_ruido": de_ruido, "descartadas": descartadas,
-                "voces": [nombre_de_voz(v) for v in buenas]}
+    transcribir = (cargar_whisper or _whisper)(salida)
+    if "--todas-las-voces" not in argv:                    # una voz cuyo nombre Whisper no entiende ni sin fondo no es referencia
+        buenas, mal_entendidas = voces_entendidas(cfg.nombre, buenas, decir, transcribir, cfg, nivel_voz)
+        for voz, motivo in mal_entendidas:
+            salida(T("Voz descartada: {voz} ({motivo})", voz=voz, motivo=motivo))
+        descartadas = descartadas + mal_entendidas
+        if not buenas:
+            salida(T("Ninguna voz de Piper sintetiza bien estas frases: no mido."))
+            return 1
     frases = ensayos(cfg.nombre, buenas, decir, nivel_voz)
     frases_trampa = trampas(buenas, decir, nivel_voz)
-    transcribir = (cargar_whisper or _whisper)(salida)
+    clases = clasificar_trampas(frases_trampa, transcribir, cfg)
+    contexto = {"nivel_voz": nivel_voz, "de_voz": de_voz, "ruido_sala": ruido_sala, "de_ruido": de_ruido, "descartadas": descartadas,
+                "voces": [nombre_de_voz(v) for v in buenas], "trampas": clases, "todas_las_voces": "--todas-las-voces" in argv}
+    resultados = []
     if not acustico:
         solo = _valor(argv, "--solo") == "sin-fondo"
         ruta_musica = _valor(argv, "--musica")
@@ -844,9 +986,11 @@ def principal(argv, salida=print, entrada=input, cargar_whisper=None, ejecutar=s
         if ruta_musica and not solo and "música" not in fondos_:
             salida(T("No he podido leer la música de {ruta} (¿está ffmpeg?): mido sin ella.", ruta=ruta_musica))
         minutos = float(_valor(argv, "--trampas-min") or TRAMPAS_MIN)
-        salida(T("Mido en digital: {c} condiciones de {n} frases y {m:.0f} minutos de frases trampa por condición…", c=2 + len(fondos_) * len(NIVELES_DB),
-                 n=len(frases), m=minutos))
-        datos = medir_digital(transcribir, cfg, frases, frases_trampa, fondos_, minutos, ruido_sala, solo, avance=salida)
+        for detector, pista in variantes:
+            salida(T("Mido en digital ({v}): {c} condiciones de {n} frases y {m:.0f} minutos de frases trampa por condición…",
+                     v=nombre_variante(detector, pista), c=2 + len(fondos_) * len(NIVELES_DB), n=len(frases), m=minutos))
+            resultados.append((detector, pista, medir_digital(transcribir, cfg, frases, frases_trampa, fondos_, minutos, ruido_sala, solo, avance=salida,
+                                                              detector=detector, pista=pista)))
         modo = "digital"
     else:
         servicio = Servicio(ejecutar, salida)
@@ -857,9 +1001,11 @@ def principal(argv, salida=print, entrada=input, cargar_whisper=None, ejecutar=s
             with _senales_como_interrupcion(), servicio:
                 if not ML.pc_suena(pactl):
                     entrada(T("Pon tu música como siempre, a tu volumen de siempre, y pulsa Intro… "))
-                salida(T("Mido en acústico: {n} frases y {t} trampas a {v} volúmenes. No hables mientras tanto (no se guarda nada de lo que oiga)…",
-                         n=len(frases), t=len(frases_trampa), v=len(VOLUMENES_ACUSTICO)))
-                datos = medir_acustico(transcribir, cfg, frases, frases_trampa, salida_audio, abrir_micro=abrir_micro, ejecutar=ejecutar, salida=salida)
+                for detector, pista in variantes:
+                    salida(T("Mido en acústico ({v}): {n} frases y {t} trampas a {vol} volúmenes. No hables mientras tanto (no se guarda nada de lo que "
+                             "oiga)…", v=nombre_variante(detector, pista), n=len(frases), t=len(frases_trampa), vol=len(VOLUMENES_ACUSTICO)))
+                    resultados.append((detector, pista, medir_acustico(transcribir, cfg, frases, frases_trampa, salida_audio, abrir_micro=abrir_micro,
+                                                                       ejecutar=ejecutar, salida=salida, detector=detector, pista=pista)))
         except KeyboardInterrupt:
             salida(T("Medida interrumpida: no guardo nada."))
             return 130
@@ -867,8 +1013,24 @@ def principal(argv, salida=print, entrada=input, cargar_whisper=None, ejecutar=s
             salida(T("La medida ha fallado ({error}): no guardo nada.", error=f"{type(e).__name__}: {str(e)[:150]}"))
             return 1
         modo = "acústico"
-    texto = informe(modo, datos, etiqueta, contexto=contexto)
-    salida("\n" + texto)
-    ruta = guardar("acustico" if acustico else "digital", datos, etiqueta, "volumen", texto, contexto)
-    salida(T("\nGuardado en {ruta}", ruta=ruta))
+    archivo_modo = "acustico" if acustico else "digital"
+    for detector, pista, datos in resultados:
+        variante = nombre_variante(detector, pista)
+        texto = informe(modo, datos, etiqueta, detector=variante, contexto=contexto)
+        salida("\n" + texto)
+        ruta = guardar(archivo_modo, datos, etiqueta + ("" if len(resultados) == 1 else "-" + variante.replace(" + ", "-")), variante, texto, contexto)
+        salida(T("\nGuardado en {ruta}", ruta=ruta))
+    if len(resultados) > 1:
+        salida("\n" + comparar([(nombre_variante(d, p), datos) for d, p, datos in resultados]))
     return 0
+
+
+def _variantes(argv):
+    """[(detector, pista)] que pide la orden: --detector volumen|silero|los-dos (de fábrica, volumen) y --pista si|no|las-dos (de fábrica, no)."""
+    detector = (_valor(argv, "--detector") or "volumen").lower()
+    pista = (_valor(argv, "--pista") or "no").lower()
+    detectores = {"volumen": ["volumen"], "silero": ["silero"], "los-dos": ["volumen", "silero"]}.get(detector)
+    pistas = {"no": [False], "si": [True], "sí": [True], "las-dos": [False, True]}.get(pista)
+    if not detectores or not pistas:
+        return None
+    return [(d, p) for d in detectores for p in pistas]
