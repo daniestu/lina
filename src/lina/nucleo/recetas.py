@@ -84,7 +84,16 @@ def _cargar():
             and not _lanza_programa(r)]
 
 
+def _en_medida():
+    """V6g: dentro de una medida (`lina probar-ia`, `probar-ponme`, la columna de `probar-voz oye`…) no se aprende ni se apunta nada en tus recetas:
+    las frases de una medida no son tuyas («super volumen» no debe quedar como atajo para poner el volumen al 100 %)."""
+    from lina.nucleo import ia as IA
+    return IA.en_medida()
+
+
 def _guardar(recetas):
+    if _en_medida():
+        return
     try:
         ARCHIVO.parent.mkdir(parents=True, exist_ok=True)
         tmp = ARCHIVO.with_name(ARCHIVO.name + ".tmp")
@@ -149,6 +158,9 @@ def _en_privado():
     from lina.nucleo import registro
     if registro.PRIVADO:
         log("Modo privado: no aprendo recetas nuevas")
+    elif _en_medida():
+        log("Medida: no aprendo recetas")
+        return True
     return registro.PRIVADO
 
 

@@ -65,6 +65,8 @@ PREDETERMINADOS = {
     "pista_temprana": "no",       # V6: si una frase dura más de 1,5 s, mirar antes si empieza con el nombre, para pitar sin esperar al final
     "bajada_provisional": "50",   # V6: al oír una voz, a qué % baja lo que suena hasta saber si era para Lina (al oír el nombre, al volumen_al_escuchar)
     "bajada_voz_minima": "0",     # V6: altura mínima de la voz para bajar (0 = el 40 % de la tuya, medida con  lina manos-libres nivel)
+    "filtrar_alucinaciones": "si",  # V6: no tomar por orden lo que Whisper inventa (poca confianza, eco de su pista, sin voz humana)
+    "pista_ligera": "no",         # V6: la pista de Whisper del manos libres, solo con el nombre (sin vocabulario ni frases de reinicio)
 }
 
 # palabras que Whisper se inventa con ruido o silencio
@@ -177,12 +179,54 @@ class Config:
 # ----------------------------------------------------------------------------------------------------------------------
 # Entender la palabra de activación
 # ----------------------------------------------------------------------------------------------------------------------
-def opciones_whisper(nombre, pista, maximo):
+def opciones_whisper(nombre, pista, maximo, ligera=False):
     """Las opciones de Whisper para oír si te dirigen la palabra: rápido (sin búsqueda en haz) y con el nombre como pista. Las usan el manos libres de
-    verdad (asistente.transcribir_activacion) y el banco `lina probar-voz oye`, para que el banco mida lo mismo que oye Lina."""
+    verdad (asistente.transcribir_activacion) y el banco `lina probar-voz oye`, para que el banco mida lo mismo que oye Lina. `ligera` (V6): solo el
+    nombre, sin el vocabulario ni las frases de reinicio (lo que Whisper repite cuando inventa)."""
     from lina.nucleo import idioma as IDI
     nombre = str(nombre or "lina").capitalize()
-    return {"language": IDI.actual(), "vad_filter": True, "beam_size": 1, "initial_prompt": f"Oye {nombre}. Escucha {nombre}. {pista}"[:maximo]}
+    base = f"Oye {nombre}. Escucha {nombre}."
+    return {"language": IDI.actual(), "vad_filter": True, "beam_size": 1, "initial_prompt": (base if ligera else f"{base} {pista}")[:maximo]}
+
+
+# ---------------------------------------------------------------- V6: lo que Whisper inventa
+NO_VOZ_WHISPER = 0.6              # Whisper cree que no hay voz…
+CONFIANZA_MINIMA = -1.0           # …y el texto le sale con poca confianza (su propio criterio contra lo inventado)
+REPETICION_MAXIMA = 2.4           # texto muy repetitivo (se comprime demasiado): otra señal de invento
+VOZ_REAL_S = 0.3                  # en la espera de la orden y en el seguimiento, voz humana mínima en el trozo
+
+
+def poco_fiable(segmento):
+    """¿Este trozo de Whisper es probablemente inventado? Por lo que el propio Whisper dice de él, no por lo que pone."""
+    nsp = float(getattr(segmento, "no_speech_prob", 0.0) or 0.0)
+    lp = float(getattr(segmento, "avg_logprob", 0.0) or 0.0)
+    cr = float(getattr(segmento, "compression_ratio", 0.0) or 0.0)
+    return (nsp > NO_VOZ_WHISPER and lp < CONFIANZA_MINIMA) or cr > REPETICION_MAXIMA
+
+
+def texto_de_segmentos(segmentos, filtrar=True, al_descartar=None):
+    """El texto de los segmentos de Whisper, sin los poco fiables si `filtrar` (y avisando de cada uno a `al_descartar`)."""
+    partes = []
+    for s in segmentos:
+        if filtrar and poco_fiable(s):
+            if al_descartar:
+                al_descartar("confianza")
+            continue
+        partes.append(s.text)
+    return " ".join(partes).strip()
+
+
+def es_eco_de_pista(texto, pista):
+    """¿Lo transcrito es un trozo de la pista que se le dio a Whisper? (Cuando oye poco o nada, Whisper tiende a repetirla.) Se compara con la pista,
+    no con una lista: es eco si es una de sus frases o elementos entera, o un tramo seguido de ella de dos palabras o más."""
+    t = " ".join(re.findall(r"[a-zñ0-9]+", normalizar(texto)))
+    p = normalizar(pista or "")
+    if not t or not p:
+        return False
+    elementos = {" ".join(re.findall(r"[a-zñ0-9]+", x)) for x in re.split(r"[.,;:¿?¡!]", p)}
+    if t in elementos:
+        return True
+    return len(t.split()) >= 2 and f" {t} " in f" {' '.join(re.findall(r'[a-zñ0-9]+', p))} "
 
 
 def normalizar(s):
@@ -681,6 +725,10 @@ class ManosLibres:
         self._provisional = False         # V6: el sonido se bajó al oír una voz, antes de saber si era para Lina
         self._pista_hecha = False         # V6: ya se miró el principio de este trozo
         self._pitado = False              # V6: ya sonó el pitido de este trozo por la pista temprana
+        self.pista_en_uso = ""            # V6: la pista que se le acaba de dar a Whisper (para reconocer su eco)
+        self.descartes = {}               # V6: lo descartado por inventado: {motivo: veces}
+        self.soltadas_pronto = []         # V6: horas en que la comprobación temprana devolvió el volumen
+        self._juez = None                 # V6: el Silero que mira si un trozo lleva voz humana de verdad
         self._oido = None                 # V6: el Silero de la bajada (aparte del que corta las frases): se carga al usarla
         self._oido_roto = False
         self._reiniciar_bajada()
@@ -1007,12 +1055,56 @@ class ManosLibres:
                     texto = (self.transcribir(np.concatenate(self._desde_voz)) or "").strip()
                 except Exception:
                     texto = ""
-                if not (texto and not es_ruido(texto) and buscar_activacion(texto, self.cfg)[0]):
+                nombre = bool(texto and not es_ruido(texto) and buscar_activacion(texto, self.cfg)[0])
+                if not nombre and self.cfg.si("filtrar_alucinaciones") and texto and es_eco_de_pista(texto, self.pista_en_uso):
+                    self._descartar("eco")                   # Whisper ha repetido su pista: no se sabe si era el nombre; sigue bajo hasta el final
+                elif not nombre:
                     self._provisional, self._soltada = False, True
+                    self.soltadas_pronto.append(self.reloj())
                     self._subir()
         if self._provisional and self._fin_voz_t is not None and self.reloj() - self._fin_voz_t > BAJADA_GRACIA_S and self.modo != "orden":
             self._provisional, self._fin_voz_t = False, None
             self._subir()
+
+    def _descartar(self, motivo):
+        """V6: algo que Whisper ha devuelto no se toma por orden (lo ha inventado): se cuenta y queda en el registro, sin el texto."""
+        self.descartes[motivo] = self.descartes.get(motivo, 0) + 1
+        self.log(f"Manos libres: no lo tomo por orden ({motivo})")
+
+    def _voz_real(self, audio):
+        """V6: segundos de voz humana (Silero) que hay en el trozo. None si Silero no se puede cargar (entonces no se mira, como antes)."""
+        if self._juez is None:
+            try:
+                self._juez = DetectorSilero()
+            except Exception as e:
+                self._juez = False
+                self.log(f"Manos libres: no puedo cargar Silero para mirar si hay voz de verdad ({type(e).__name__}); no lo miro")
+        if not self._juez:
+            return None
+        self._juez.reiniciar()
+        try:
+            audio = np.asarray(audio, dtype=np.float32).reshape(-1)
+        except (TypeError, ValueError):
+            return None                                     # no es audio que se pueda mirar: no se juzga
+        voz = 0
+        for i in range(0, len(audio) - BLOQUE + 1, BLOQUE):
+            if self._juez.prob(audio[i:i + BLOQUE]) >= 0.5:
+                voz += 1
+        return voz * BLOQUE / FRECUENCIA
+
+    def _inventado(self, texto, audio):
+        """V6, con `filtrar_alucinaciones`: donde no hace falta el nombre (la espera de la orden y el seguimiento), ¿es esto algo que no has dicho? Eco
+        de la pista de Whisper, o un trozo sin voz humana de verdad."""
+        if not self.cfg.si("filtrar_alucinaciones"):
+            return False
+        if es_eco_de_pista(texto, self.pista_en_uso):
+            self._descartar("eco")
+            return True
+        voz = self._voz_real(audio)
+        if voz is not None and voz < VOZ_REAL_S:
+            self._descartar("sin_voz")
+            return True
+        return False
 
     def _soltar_provisional(self):
         """La bajada provisional, al terminar el trozo: si te oyó el nombre y espera la orden, baja del todo (al volumen_al_escuchar) y sigue así (lo
@@ -1080,6 +1172,8 @@ class ManosLibres:
                 self.silencio_hasta = self.reloj() + 0.35
             return texto
         if self.modo == "orden":
+            if self._inventado(texto, audio):
+                return None                                  # no lo has dicho tú: se sigue esperando la orden
             self.modo = None
             orden = limpiar_orden(texto)
             self._anotar_oye("dos_tiempos" if orden else "sin_orden")
@@ -1088,6 +1182,8 @@ class ManosLibres:
                 self.a.atender_manos_libres(orden)
             return texto
         if ahora <= self.seguimiento_hasta and self.a.estado == "esperando" and (self.eco_activo or not pc_suena(self.pactl)):
+            if self._inventado(texto, audio):
+                return None                                  # no lo has dicho tú: la ventana de seguimiento sigue abierta
             self.seguimiento_hasta = 0.0                      # una sola frase de seguimiento por respuesta
             orden = limpiar_orden(texto)
             if len(orden.split()) >= 2:

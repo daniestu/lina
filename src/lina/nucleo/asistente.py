@@ -950,23 +950,34 @@ class Asistente(TareaActual, MixinOrganizacion, MixinPantalla, MixinAjustes, Mix
     # --- Manos libres («Oye Lina») ---
     def transcribir_activacion(self, audio):
         """Whisper para escuchar si te dirigen la palabra: rápido (sin búsqueda en haz) y con el nombre como pista."""
-        nombre = self.manos_libres.cfg.nombre if self.manos_libres else "lina"
+        ml = self.manos_libres
+        nombre = ml.cfg.nombre if ml else "lina"
+        opciones = ML.opciones_whisper(nombre, prompt_whisper(), PROMPT_WHISPER_CARACTERES, ligera=bool(ml and ml.cfg.si("pista_ligera")))
+        if ml:
+            ml.pista_en_uso = opciones["initial_prompt"]          # V6: para reconocer cuando Whisper repite su pista
         with self.cerrojo_whisper:
-            return self._whisper_texto(audio, **ML.opciones_whisper(nombre, prompt_whisper(), PROMPT_WHISPER_CARACTERES))
+            segmentos = self._whisper_segmentos(audio, **opciones)
+        return ML.texto_de_segmentos(segmentos, filtrar=bool(ml and ml.cfg.si("filtrar_alucinaciones")),
+                                     al_descartar=ml._descartar if ml else None)
 
     def _whisper_texto(self, audio, **opciones):
-        """Whisper de audio a texto (con el cerrojo ya cogido). Si la tarjeta no puede porque le falta una librería de NVIDIA, pasa una vez a la CPU
-        y repite: el modelo carga sin cuBLAS y solo falla al transcribir, y sin esto cada petición acababa en «Error inesperado»."""
+        """Whisper de audio a texto (con el cerrojo ya cogido)."""
+        return " ".join(s.text for s in self._whisper_segmentos(audio, **opciones)).strip()
+
+    def _whisper_segmentos(self, audio, **opciones):
+        """Los segmentos de Whisper (con lo que dice de cada uno: si cree que hay voz, su confianza). Si la tarjeta no puede porque le falta una librería
+        de NVIDIA, pasa una vez a la CPU y repite: el modelo carga sin cuBLAS y solo falla al transcribir, y sin esto cada petición acababa en «Error
+        inesperado»."""
         try:
             segmentos, _ = self.whisper.transcribe(audio, **opciones)
-            return " ".join(s.text for s in segmentos).strip()
+            return list(segmentos)
         except Exception as e:
             if not MODELOS.fallo_de_libreria(e) or not MODELOS.vram_whisper_mb():
                 raise
             log(f"Whisper: {e}")
         self.whisper = MODELOS.pasar_a_cpu(log, WhisperModel)
         segmentos, _ = self.whisper.transcribe(audio, **opciones)
-        return " ".join(s.text for s in segmentos).strip()
+        return list(segmentos)
 
     def en_juego(self):
         """¿Hay un juego en primer plano? (el manos libres no escucha mientras juegas, salvo que lo pidas)."""

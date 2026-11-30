@@ -78,12 +78,16 @@ AYUDA = N_("""lina probar-voz oye [--musica RUTA] [--etiqueta NOMBRE] [--nivel-v
     --solo sin-fondo: solo la referencia (sin fondo, voz baja y trampas sin fondo), en unos minutos. --detector: cómo se cortan las frases (con
     los-dos, los dos sobre las mismas entradas, y una tabla que los compara); --pista: con o sin la pista temprana. --todas-las-voces: no descarta
     las voces cuyo nombre no entiende Whisper (para repetir una medida hecha antes de que se descartaran).
-lina probar-voz oye --en-vivo --con-musica|--sin-musica [--trampas] [--etiqueta NOMBRE] [--guardar-transcripcion]
+lina probar-voz oye --en-vivo --con-musica|--sin-musica [--trampas] [--mudas] [--etiqueta NOMBRE] [--guardar-transcripcion] [--con-ia]
     En vivo, con tu voz: te pide una a una 20 frases (diez de un tirón y diez en dos tiempos, siempre las mismas) y apunta si te ha oído, cuánto ha
     tardado en pitar desde que acabaste el nombre o la frase, si ha entendido la orden y cuándo bajó el sonido (y cuánto rato en falso). Con
     --trampas, también frases que no deberían activarla. Usa los ajustes que tengas puestos (detector_voz, bajar_al_oir_voz, bajada_provisional,
     bajada_voz_minima, pista_temprana) y lo dice. Para el servicio de Lina mientras mide y lo deja como estaba; las órdenes no se ejecutan y no se
     guarda nada de lo que oye: solo números. --guardar-transcripcion, solo para pruebas: guarda lo que Whisper transcribió en cada frase del guion.
+    --mudas: al final, 6 ventanas en las que dices solo el nombre y nada más, para contar las órdenes que salen sin que las digas. --con-ia (con
+    --guardar-transcripcion): al terminar, la columna «la entendería Lina» (cada orden pasa por la IA sin ejecutarse, solo con la clave gratuita).
+lina probar-voz oye ia INFORME.json
+    La columna «la entendería Lina» sobre un informe en vivo ya guardado con --guardar-transcripcion (solo la clave gratuita, con tope de llamadas).
 lina probar-voz oye --acustico --salida NOMBRE [--etiqueta NOMBRE] [--detector …] [--pista …] [--todas-las-voces]
     Opcional, si tienes otro altavoz de verdad: las frases las dice Piper por la salida de audio NOMBRE (una que no sea la predeterminada) mientras
     suena tu música, y escucha tu micrófono de siempre. Para el servicio de Lina mientras mide y lo vuelve a arrancar. Lo que oye no se guarda.
@@ -388,6 +392,7 @@ def pasar(audio, transcribir, cfg, parar_al_activar=True, orden=None, fin_nombre
         trozos.append({"ini": round(tiempo["audio"] - len(x) / F, 2), "fin": round(tiempo["audio"], 2), "texto": texto, "activa": False})
         return texto
     ml, a = oyente(medido, cfg, reloj, pitidos, suena=suena)
+    _atar(transcribir, ml)
     dicha = orden is None
     i = 0
     while i + BLOQUE <= len(audio):
@@ -692,6 +697,7 @@ def medir_acustico(transcribir, cfg, frases, frases_trampa, salida_audio, abrir_
     cola: queue.Queue = queue.Queue(maxsize=2000)
     pitidos: list = []
     ml, a = oyente(transcribir, con_detector(cfg, detector, pista), reloj, pitidos, suena=True)
+    _atar(transcribir, ml)
     parar = threading.Event()
 
     def trabajar():
@@ -761,6 +767,8 @@ VENTANA_UNA_S, VENTANA_DOS_S = 12.0, 18.0          # cuánto se escucha cada fra
 ANTES_DE_HABLAR_S = 1.5                            # entre que sale la frase en pantalla y el «Ahora»
 PAUSA_VIVO_S = 3.0                                 # entre una frase y la siguiente
 COLA_VIVO_S = 1.0                                  # tras entender la orden, un poco más por si llega algo
+VENTANA_MUDA_S = 12.0                              # la ventana muda: el nombre, el pitido y los 6 s que Lina espera la orden, con margen
+MUDAS = 6                                          # cuántas ventanas mudas con --mudas
 
 
 def frases_en_vivo(nombre):
@@ -844,7 +852,7 @@ def bajadas_de(bajadas, subidas, pitidos, t0, hasta):
 
 
 def medir_en_vivo(transcribir, cfg, frases, trampas_vivo, salida=print, entrada=input, abrir_micro=None, pitar=None, atenuador=None, medidor=None,
-                  reloj=time.monotonic, dormir=time.sleep, guardar_transcripcion=False):
+                  reloj=time.monotonic, dormir=time.sleep, guardar_transcripcion=False, mudas=0):
     """Tú dices las frases, una a una, con tu micrófono de siempre y con los ajustes que tengas puestos (el detector de frases, la bajada al oír una voz
     y su nivel, la pista temprana). → {"frases": [filas], "trampas": {frase: {activaciones, bajada…}}}. De fábrica no se guarda nada de lo que se oye ni
     de lo que se transcribe; con `guardar_transcripcion` (solo para pruebas), lo que Whisper transcribió en la ventana de cada frase del guion."""
@@ -866,7 +874,8 @@ def medir_en_vivo(transcribir, cfg, frases, trampas_vivo, salida=print, entrada=
             oido["trozos"].append({"texto": texto, "dur": round(len(audio) / F, 2)})
         return texto
     a = _AsistenteEnVivo(reloj, atenuador)
-    ml = ML.ManosLibres(a, transcribir_y_apuntar, log=lambda m: None, pitido=pitido, reloj=time.time, cfg=cfg)
+    ml = ML.ManosLibres(a, transcribir_y_apuntar, log=lambda m: None, pitido=pitido, reloj=reloj, cfg=cfg)
+    _atar(transcribir, ml)
     parar = threading.Event()
     estado = {"en_voz": False, "ultima": None}
 
@@ -889,13 +898,16 @@ def medir_en_vivo(transcribir, cfg, frases, trampas_vivo, salida=print, entrada=
         def abrir_micro(meter):
             return sd.InputStream(samplerate=F, channels=1, dtype="float32", blocksize=BLOQUE, callback=lambda d, *_: meter(d[:, 0].copy()))
     hilo = threading.Thread(target=trabajar, daemon=True)
-    filas, cuenta_trampas = [], {}
+    filas, cuenta_trampas, ventanas_mudas = [], {}, []
     with abrir_micro(lambda b: cola.put_nowait((b, reloj())) if not cola.full() else None):
         hilo.start()
         try:
-            plan = [("frase", f) for f in frases] + [("trampa", t) for t in trampas_vivo]
+            plan = [("frase", f) for f in frases] + [("trampa", t) for t in trampas_vivo] + [("muda", i) for i in range(mudas)]
             for k, (tipo, cosa) in enumerate(plan, 1):
-                if tipo == "frase":
+                if tipo == "muda":
+                    salida(T("\nFrase {k} de {n} (muda): di solo  «Oye {nombre}», espera el pitido y NO digas nada más", k=k, n=len(plan),
+                             nombre=cfg.nombre.capitalize()))
+                elif tipo == "frase":
                     salida(T("\nFrase {k} de {n}{dos}: di  «{dicho}»", k=k, n=len(plan),
                              dos=T(" (en dos tiempos: el nombre, espera el pitido y luego la orden)") if cosa["forma"] == "dos_tiempos" else "",
                              dicho=cosa["dicho"]))
@@ -904,9 +916,11 @@ def medir_en_vivo(transcribir, cfg, frases, trampas_vivo, salida=print, entrada=
                 dormir(ANTES_DE_HABLAR_S)
                 ml.modo, a.ordenes[:] = None, []
                 t0, antes, n_bajadas = reloj(), len(pitidos), len(a.bajadas)
+                descartes_antes, pronto_antes = dict(ml.descartes), len(ml.soltadas_pronto)
                 oido["trozos"], oido["activa"] = [], True
                 salida(T("  Ahora."))
-                ventana = VENTANA_DOS_S if tipo == "frase" and cosa["forma"] == "dos_tiempos" else VENTANA_UNA_S
+                ventana = (VENTANA_MUDA_S if tipo == "muda" else VENTANA_DOS_S if tipo == "frase" and cosa["forma"] == "dos_tiempos"
+                           else VENTANA_UNA_S)
                 fin = t0 + ventana
                 while reloj() < fin:
                     if tipo == "frase" and a.ordenes:
@@ -918,6 +932,16 @@ def medir_en_vivo(transcribir, cfg, frases, trampas_vivo, salida=print, entrada=
                 ml.modo, a.ordenes[:] = None, []
                 dormir(PAUSA_VIVO_S)                                  # en la pausa vuelve el sonido: así se sabe cuánto estuvo bajo
                 bajada = bajadas_de(a.bajadas[n_bajadas:], a.subidas, pitidos[antes:], t0, reloj())
+                descartes = {m: n - descartes_antes.get(m, 0) for m, n in ml.descartes.items() if n - descartes_antes.get(m, 0)}
+                pitado = [t for fr, t in pitidos[antes:] if fr == 1000]
+                pronto = [t for t in ml.soltadas_pronto[pronto_antes:] if pitado and t < pitado[-1]]
+                extra = {"descartes": descartes, "devuelta_pronto": len(pronto)}
+                if tipo == "muda":
+                    ventanas_mudas.append({"pitido": bool(pitado), "fantasma": ordenes, **extra, **({"transcripcion": trozos} if guardar_transcripcion else {})})
+                    salida(T("  → {r}", r=T("ha salido una orden sin que dijeras nada") if ordenes else
+                                          (T("bien: ninguna orden") if pitado else T("no te ha oído el nombre (no cuenta)"))))
+                    continue
+                bajada.update(extra)
                 if tipo == "frase":
                     f = {**evaluar_en_vivo(cosa, pitidos[antes:], list(fines), ordenes, t0), **bajada}
                     if guardar_transcripcion:
@@ -934,7 +958,7 @@ def medir_en_vivo(transcribir, cfg, frases, trampas_vivo, salida=print, entrada=
             parar.set()
             hilo.join(5)
             ml.modo = None
-    return {"frases": filas, "trampas": cuenta_trampas}
+    return {"frases": filas, "trampas": cuenta_trampas, "mudas": ventanas_mudas}
 
 
 def informe_en_vivo(datos, etiqueta, ajustes, condicion, cfg=None):
@@ -946,6 +970,8 @@ def informe_en_vivo(datos, etiqueta, ajustes, condicion, cfg=None):
     if "bajada_provisional" in ajustes:
         lineas.append(T("Bajada: provisional al {bp} % · al oír el nombre, al {ve} % · voz mínima {vm}", bp=ajustes["bajada_provisional"],
                         ve=ajustes["volumen_al_escuchar"], vm=ajustes["bajada_voz_minima"]))
+    if "filtrar_alucinaciones" in ajustes:
+        lineas.append(T("filtrar_alucinaciones = {f} · pista_ligera = {p}", f=ajustes["filtrar_alucinaciones"], p=ajustes["pista_ligera"]))
     lineas.append("")
     filas = datos["frases"]
     for forma, titulo, que in (("una_frase", T("De un tirón"), T("fin de la frase→pitido")), ("dos_tiempos", T("En dos tiempos"), T("fin del nombre→pitido"))):
@@ -956,6 +982,14 @@ def informe_en_vivo(datos, etiqueta, ajustes, condicion, cfg=None):
     total = resumen(filas)
     if total["n"]:
         lineas.append(T("En total: {d} de {n} ({pc} %)", d=total["detectados"], n=total["n"], pc=total["pc"]))
+    if any(f.get("ia") for f in filas):
+        from lina.nucleo import probar_oye_ia as PIA
+        for forma, (si, revisar, n) in PIA.resumen(filas).items():
+            lineas.append(T("  la entendería Lina, {forma}: {s} de {n} (y {r} por revisar)", forma=forma, s=si, n=n, r=revisar))
+        info = datos.get("ia") or {}
+        if info:
+            lineas.append(T("  (con la IA y la clave gratuita: {m} órdenes, {l} llamadas{p})", m=info.get("miradas", 0), l=info.get("llamadas", 0),
+                            p=T("; parado: {p}", p=info["parada"]) if info.get("parada") else ""))
     trampas = datos["trampas"]
     def _n(v):
         return v["activaciones"] if isinstance(v, dict) else v
@@ -965,12 +999,33 @@ def informe_en_vivo(datos, etiqueta, ajustes, condicion, cfg=None):
         falsas = [x["en_falso"] for x in con_bajada if x.get("en_falso") is not None]
         lineas += ["", T("Bajadas del sonido: con nombre, {a} veces, mediana {ma} antes del pitido · en falso (sin nombre), {f} veces, mediana {mf} bajo, "
                          "{t} en total", a=len(antes), ma=_seg(_mediana(antes)), f=len(falsas), mf=_seg(_mediana(falsas)), t=_seg(sum(falsas) if falsas else 0.0))]
+    todas = filas + [v for v in trampas.values() if isinstance(v, dict)] + list(datos.get("mudas") or [])
+    descartes = {}
+    for x in todas:
+        for m, n in (x.get("descartes") or {}).items():
+            descartes[m] = descartes.get(m, 0) + n
+    if descartes:
+        nombres = {"confianza": T("poco fiable según Whisper"), "eco": T("eco de su pista"), "sin_voz": T("sin voz humana")}
+        lineas += ["", T("No tomado por orden (inventado por Whisper): {d}", d=" · ".join(f"{nombres.get(m, m)} {n}" for m, n in descartes.items()))]
+    pronto = sum(int(x.get("devuelta_pronto") or 0) for x in todas)
+    if any("devuelta_pronto" in x for x in todas):
+        lineas.append(T("La comprobación temprana devolvió el volumen antes de tiempo (luego sí era el nombre): {n} veces", n=pronto))
+    mudas = datos.get("mudas") or []
+    if mudas:
+        validas = [m for m in mudas if m["pitido"]]
+        fantasmas = [m for m in validas if m["fantasma"]]
+        lineas += ["", T("Ventanas mudas: {f} órdenes salieron sin que dijeras nada, en {v} ventanas con pitido (de {n})", f=len(fantasmas), v=len(validas),
+                         n=len(mudas))]
+        for m in fantasmas:
+            lineas.append("  " + T("salió: {o}", o=" | ".join(f"«{o}»" for o in m["fantasma"])))
     lineas += ["", T("Por frase:")]
     for f in filas:
         estado = (T("sí") + (f" {f['latencia']:.2f} s" if f["latencia"] is not None else "") + (T(", orden sí") if f["entendida"] else T(", orden no"))
                   if f["detectado"] else T("no"))
         if f.get("en_falso") is not None:
             estado += T(" · bajó en falso {s}", s=_seg(f["en_falso"]))
+        if f.get("ia"):
+            estado += T(" · la entendería Lina: {r}", r=f["ia"])
         lineas.append(f"  {f['forma']:11} {f['orden']:26} {estado}")
     if trampas:
         n = sum(_n(v) for v in trampas.values())
@@ -1011,7 +1066,8 @@ def ajustes_en_uso(cfg):
         completo = 20
     return {"detector_voz": detector, "bajar_al_oir_voz": T("sí") if cfg.si("bajar_al_oir_voz") else T("no"),
             "pista_temprana": T("sí") if cfg.si("pista_temprana") else T("no"), "bajada_provisional": int(cfg.numero("bajada_provisional")),
-            "bajada_voz_minima": voz_minima, "volumen_al_escuchar": completo}
+            "bajada_voz_minima": voz_minima, "volumen_al_escuchar": completo,
+            "filtrar_alucinaciones": T("sí") if cfg.si("filtrar_alucinaciones") else T("no"), "pista_ligera": T("sí") if cfg.si("pista_ligera") else T("no")}
 
 
 # ======================================================================================== el informe
@@ -1182,12 +1238,25 @@ def _whisper(salida):
     from lina.nucleo.asistente import prompt_whisper
     from lina.nucleo.constantes import PROMPT_WHISPER_CARACTERES
     modelo = MODELOS.cargar_whisper(log=salida)
-    opciones = ML.opciones_whisper(config_de_medida().nombre, prompt_whisper(), PROMPT_WHISPER_CARACTERES)
+    pista = prompt_whisper()
+    suelto = config_de_medida()
 
     def transcribir(audio):
+        ml = transcribir.oyente                                # el manos libres que lo usa: sus ajustes (pista ligera, filtros) y sus descartes
+        cfg = ml.cfg if ml is not None else suelto
+        opciones = ML.opciones_whisper(cfg.nombre, pista, PROMPT_WHISPER_CARACTERES, ligera=cfg.si("pista_ligera"))
+        if ml is not None:
+            ml.pista_en_uso = opciones["initial_prompt"]
         segmentos, _ = modelo.transcribe(audio, **opciones)
-        return " ".join(s.text for s in segmentos).strip()
+        return ML.texto_de_segmentos(list(segmentos), filtrar=cfg.si("filtrar_alucinaciones"), al_descartar=ml._descartar if ml is not None else None)
+    transcribir.oyente = None
     return transcribir
+
+
+def _atar(transcribir, ml):
+    """El Whisper del banco usa los ajustes y apunta los descartes del manos libres que lo usa (como el de Lina)."""
+    if hasattr(transcribir, "oyente"):
+        transcribir.oyente = ml
 
 
 def principal(argv, salida=print, entrada=input, cargar_whisper=None, ejecutar=subprocess.run, pactl=ML.pactl, decir=None, voces=None, abrir_micro=None,
@@ -1199,6 +1268,12 @@ def principal(argv, salida=print, entrada=input, cargar_whisper=None, ejecutar=s
         shutil.rmtree(CARPETA, ignore_errors=True)
         salida(T("Borrado el audio sintético de la prueba ({ruta}).", ruta=CARPETA))
         return 0
+    if argv[:1] == ["ia"]:
+        from lina.nucleo import probar_oye_ia as PIA
+        if len(argv) < 2:
+            salida(T("Dime qué informe:  lina probar-voz oye ia ~/.local/state/lina/probar-oye/…-en-vivo-….json"))
+            return 2
+        return PIA.principal_ia(Path(argv[1]).expanduser(), salida=salida)
     if argv[:1] == ["salidas"]:
         nombres, predeterminada = salidas(pactl)
         for n in nombres:
@@ -1302,6 +1377,9 @@ def en_vivo(argv, cfg, etiqueta, salida, entrada, cargar_whisper=None, ejecutar=
     """`lina probar-voz oye --en-vivo --con-musica|--sin-musica [--trampas]`: dices tú las frases, con tus ajustes de ahora. Para el servicio de Lina
     mientras mide y lo deja como estaba (también si lo interrumpes o falla); el sonido que se baje vuelve siempre."""
     con = "--con-musica" in argv
+    if "--con-ia" in argv and "--guardar-transcripcion" not in argv:
+        salida(T("--con-ia necesita las órdenes transcritas: añade --guardar-transcripcion."))
+        return 2
     if con == ("--sin-musica" in argv):
         salida(T("Dime si es con tu música o sin ella (la referencia):  --con-musica  o  --sin-musica"))
         return 2
@@ -1342,7 +1420,7 @@ def en_vivo(argv, cfg, etiqueta, salida, entrada, cargar_whisper=None, ejecutar=
             transcribir = (cargar_whisper or _whisper)(salida)
             entrada(T("Cuando estés listo, pulsa Intro y empiezo… "))
             datos = medir_en_vivo(transcribir, cfg, frases, trampas_vivo, salida=salida, entrada=entrada, abrir_micro=abrir_micro, pitar=pitar,
-                                  atenuador=atenuador, guardar_transcripcion=guardar_tr)
+                                  atenuador=atenuador, guardar_transcripcion=guardar_tr, mudas=MUDAS if "--mudas" in argv else 0)
     except KeyboardInterrupt:
         salida(T("Medida interrumpida: no guardo nada."))
         return 130
@@ -1356,6 +1434,9 @@ def en_vivo(argv, cfg, etiqueta, salida, entrada, cargar_whisper=None, ejecutar=
     salida("\n" + texto)
     ruta = guardar("en-vivo", {**datos, "condicion": condicion, "ajustes": ajustes}, etiqueta, ajustes["detector_voz"], texto)
     salida(T("\nGuardado en {ruta}", ruta=ruta))
+    if "--con-ia" in argv:
+        from lina.nucleo import probar_oye_ia as PIA
+        return PIA.principal_ia(ruta.with_suffix(".json"), salida=salida)
     return 0
 
 

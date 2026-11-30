@@ -68,7 +68,7 @@ def whisper_falso(audio):
 @pytest.fixture
 def cfg(tmp_path):
     ruta = tmp_path / "manos_libres.txt"
-    ruta.write_text("nombre = lina\nactivo = no\n")                      # aunque lo tengas apagado, el banco mide (sin escribir nada)
+    ruta.write_text("nombre = lina\nactivo = no\nfiltrar_alucinaciones = no\n")   # con tonos en vez de voz: el filtro de voz humana no aplica                      # aunque lo tengas apagado, el banco mide (sin escribir nada)
     c = PO.config_de_medida(ML.Config(ruta=ruta))
     c.guardar = MagicMock(side_effect=AssertionError("el banco nunca escribe tus ajustes"))
     return c
@@ -442,11 +442,13 @@ def test_las_opciones_de_whisper_son_las_del_manos_libres(monkeypatch):
     a = A.Asistente.__new__(A.Asistente)
     a.manos_libres = MagicMock()
     a.manos_libres.cfg.nombre = "marta"
+    a.manos_libres.cfg.si = lambda clave: clave == "filtrar_alucinaciones"
     a.cerrojo_whisper = MagicMock(__enter__=lambda s: None, __exit__=lambda *x: None)
     visto = {}
-    a._whisper_texto = lambda audio, **op: visto.update(op) or "hola"
+    a._whisper_segmentos = lambda audio, **op: visto.update(op) or [MagicMock(text="hola", no_speech_prob=0.1, avg_logprob=-0.3, compression_ratio=1.2)]
     monkeypatch.setattr(A, "prompt_whisper", lambda: "vocabulario")
     assert a.transcribir_activacion(np.zeros(10)) == "hola" and visto == ML.opciones_whisper("marta", "vocabulario", A.PROMPT_WHISPER_CARACTERES)
+    assert a.manos_libres.pista_en_uso == visto["initial_prompt"]                  # el manos libres sabe qué pista se usó (para reconocer su eco)
 
 
 def test_lina_manos_libres_nivel_guarda_solo_dos_numeros(tmp_path, monkeypatch):

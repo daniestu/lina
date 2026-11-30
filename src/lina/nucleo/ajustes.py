@@ -81,6 +81,11 @@ ESQUEMA: dict = {
                                                      "con cualquier detector_voz.")),
         "bajada_provisional": (50, "int", (0, 100), N_("Con bajar_al_oir_voz: a qué porcentaje de su volumen baja lo que suena al oír una voz, hasta saber si "
                                                        "era para Lina (al oír el nombre, a volumen_al_escuchar). 20 = como al escuchar; 50 = molesta menos.")),
+        "filtrar_alucinaciones": (True, "bool", None, N_("true: el manos libres no toma por orden lo que Whisper se inventa con ruido o música: lo que el "
+                                                         "propio Whisper da por poco fiable, lo que solo repite su pista y, cuando no hace falta el nombre "
+                                                         "(esperando la orden o en el seguimiento), un trozo sin voz humana de verdad.")),
+        "pista_ligera": (False, "bool", None, N_("true: la pista que el manos libres le da a Whisper lleva solo tu nombre (sin el vocabulario ni las frases "
+                                                 "de reinicio). Compáralo con  lina probar-voz oye --en-vivo  antes de dejarlo.")),
         "bajada_voz_minima": (0.0, "float", (0.0, 1.0), N_("Con bajar_al_oir_voz: altura mínima de una voz para bajar el sonido (las lejanas o de la tele "
                                                           "llegan más bajas). 0 = automática: el 40 % de la tuya, medida con  lina manos-libres nivel.")),
         "pista_temprana": (False, "bool", None, N_("true: si una frase dura más de 1,5 s, el manos libres mira antes si empieza con su nombre y pita sin "
@@ -169,6 +174,7 @@ PLANAS = {
     "parecido": ("activacion", "parecido"), "registro_ruido": ("privacidad", "registro_ruido"),
     "detector_voz": ("activacion", "detector_voz"), "bajar_al_oir_voz": ("activacion", "bajar_al_oir_voz"), "pista_temprana": ("activacion", "pista_temprana"),
     "bajada_provisional": ("activacion", "bajada_provisional"), "bajada_voz_minima": ("activacion", "bajada_voz_minima"),
+    "filtrar_alucinaciones": ("activacion", "filtrar_alucinaciones"), "pista_ligera": ("activacion", "pista_ligera"),
     **{k: ("interfaz", k) for k in ESQUEMA["interfaz"]},
 }
 

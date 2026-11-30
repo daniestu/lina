@@ -44,7 +44,7 @@ def whisper_falso(audio):
 @pytest.fixture
 def cfg(tmp_path):
     ruta = tmp_path / "ml.txt"
-    ruta.write_text("nombre = lina\ndetector_voz = volumen\npista_temprana = no\n")
+    ruta.write_text("nombre = lina\ndetector_voz = volumen\npista_temprana = no\nfiltrar_alucinaciones = no\n")   # tonos, no voz
     c = PO.config_de_medida(ML.Config(ruta=ruta))
     c.guardar = MagicMock(side_effect=AssertionError("el banco nunca escribe tus ajustes"))
     return c
@@ -218,7 +218,7 @@ def test_en_vivo_para_el_servicio_mide_y_lo_deja_como_estaba(cfg, entorno):
     assert "detector_voz = volumen" in txt and "bajar_al_oir_voz = no" in txt and "pista_temprana = no" in txt and "sin música" in txt
     assert "De un tirón" in txt and "En dos tiempos" in txt and "Frases trampa" in txt and "dudosa" in txt
     datos = json.loads(next((entorno / "estado").glob("*en-vivo-antes.json")).read_text())
-    assert set(datos) == {"modo", "detector", "etiqueta", "contexto", "frases", "trampas", "condicion", "ajustes"}
+    assert set(datos) == {"modo", "detector", "etiqueta", "contexto", "frases", "trampas", "mudas", "condicion", "ajustes"}
     assert '"texto"' not in json.dumps(datos) and "trozos" not in json.dumps(datos)    # nada de lo que oyó
 
 
