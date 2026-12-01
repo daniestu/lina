@@ -22,6 +22,7 @@ import contextlib
 import hashlib
 import json
 import random
+import re
 import shutil
 import signal
 import subprocess
@@ -79,8 +80,9 @@ AYUDA = N_("""lina probar-voz oye [--musica RUTA] [--etiqueta NOMBRE] [--nivel-v
     los-dos, los dos sobre las mismas entradas, y una tabla que los compara); --pista: con o sin la pista temprana. --todas-las-voces: no descarta
     las voces cuyo nombre no entiende Whisper (para repetir una medida hecha antes de que se descartaran).
 lina probar-voz oye --en-vivo --con-musica|--sin-musica [--trampas] [--mudas] [--etiqueta NOMBRE] [--guardar-transcripcion] [--con-ia]
-    En vivo, con tu voz: te pide una a una 20 frases (diez de un tirón y diez en dos tiempos, siempre las mismas) y apunta si te ha oído, cuánto ha
-    tardado en pitar desde que acabaste el nombre o la frase, si ha entendido la orden y cuándo bajó el sonido (y cuánto rato en falso). Con
+    En vivo, con tu voz: te pide una a una 20 frases (diez de un tirón y diez en dos tiempos, siempre las mismas) y tus dos primeras frases de
+    reinicio de comandos.txt (cada una de las dos formas, contadas aparte y nunca atendidas), y apunta si te ha oído, cuánto ha tardado en pitar
+    desde que acabaste el nombre o la frase, si ha entendido la orden y cuándo bajó el sonido (y cuánto rato en falso). Con
     --trampas, también frases que no deberían activarla. Usa los ajustes que tengas puestos (detector_voz, bajar_al_oir_voz, bajada_provisional,
     bajada_voz_minima, pista_temprana) y lo dice. Para el servicio de Lina mientras mide y lo deja como estaba; las órdenes no se ejecutan y no se
     guarda nada de lo que oye: solo números. --guardar-transcripcion, solo para pruebas: guarda lo que Whisper transcribió en cada frase del guion.
@@ -771,14 +773,32 @@ VENTANA_MUDA_S = 12.0                              # la ventana muda: el nombre,
 MUDAS = 6                                          # cuántas ventanas mudas con --mudas
 
 
-def frases_en_vivo(nombre):
-    """[{forma, nombre, orden, dicho}]: diez de un tirón y diez en dos tiempos, intercaladas, siempre en el mismo orden."""
+def frases_en_vivo(nombre, reinicio=()):
+    """[{forma, nombre, orden, dicho}]: diez de un tirón y diez en dos tiempos, intercaladas, siempre en el mismo orden. Con `reinicio` (tus frases de
+    reinicio de comandos.txt), detrás de esas veinte, cada una de un tirón y en dos tiempos, marcadas con «reinicio» (se cuentan aparte)."""
     n = nombre.capitalize()
     salida = []
     for una, dos in zip(EN_VIVO_UNA, EN_VIVO_DOS):
         salida.append({"forma": "una_frase", "orden": una, "dicho": f"Oye {n}, {una}"})
         salida.append({"forma": "dos_tiempos", "orden": dos, "dicho": f"Oye {n}  …(pitido)…  {dos}"})
+    for frase in reinicio:
+        frase = str(frase).strip()
+        if frase:
+            salida.append({"forma": "una_frase", "orden": frase, "dicho": f"Oye {n}, {frase}", "reinicio": True})
+            salida.append({"forma": "dos_tiempos", "orden": frase, "dicho": f"Oye {n}  …(pitido)…  {frase}", "reinicio": True})
     return salida
+
+
+def eco_de_pista(texto, pista, cfg):
+    """¿El trozo es, entero, algo que Whisper repite de su pista? Cada frase del trozo (o de lo que va detrás del nombre, si empieza por él) es un
+    tramo seguido de una frase o un elemento de `pista` («Olvida.», «Nueva conversación.»). Solo para contar en el informe: Lina no decide nada con
+    esto. `pista` es la de tu vocabulario y tus frases de reinicio, sin el «Oye Lina» del principio (si no, el nombre solo contaría como eco)."""
+    llamada, resto = ML.buscar_activacion(texto, cfg)
+    def palabras(x):
+        return " ".join(re.findall(r"[a-zñ0-9]+", ML.normalizar(x)))
+    frases = [p for p in (palabras(x) for x in re.split(r"[.,;:¿?¡!]", resto if llamada else str(texto or ""))) if p]
+    elementos = [p for p in (palabras(x) for x in re.split(r"[.,;:¿?¡!]", str(pista or ""))) if p]
+    return bool(frases and elementos) and all(any(f" {f} " in f" {e} " for e in elementos) for f in frases)
 
 
 class _AsistenteEnVivo(_AsistenteDeMedida):
@@ -852,16 +872,24 @@ def bajadas_de(bajadas, subidas, pitidos, t0, hasta):
 
 
 def medir_en_vivo(transcribir, cfg, frases, trampas_vivo, salida=print, entrada=input, abrir_micro=None, pitar=None, atenuador=None, medidor=None,
-                  reloj=time.monotonic, dormir=time.sleep, guardar_transcripcion=False, mudas=0):
+                  reloj=time.monotonic, dormir=time.sleep, guardar_transcripcion=False, mudas=0, pista_antigua=None, es_reinicio=None):
     """Tú dices las frases, una a una, con tu micrófono de siempre y con los ajustes que tengas puestos (el detector de frases, la bajada al oír una voz
     y su nivel, la pista temprana). → {"frases": [filas], "trampas": {frase: {activaciones, bajada…}}}. De fábrica no se guarda nada de lo que se oye ni
-    de lo que se transcribe; con `guardar_transcripcion` (solo para pruebas), lo que Whisper transcribió en la ventana de cada frase del guion."""
+    de lo que se transcribe; con `guardar_transcripcion` (solo para pruebas), lo que Whisper transcribió en la ventana de cada frase del guion.
+    `pista_antigua` (la pista con tus frases de reinicio): en cada ventana se cuentan los trozos que son eco de ella, solo el número (salvo en las de
+    tus frases de reinicio, donde lo que dices es igual que su eco). Las órdenes de
+    reinicio se apuntan como las demás, nunca se atienden: se mira con `es_reinicio` (el mismo código que usa Lina) si Lina habría reiniciado."""
     import queue
     cola: queue.Queue = queue.Queue(maxsize=4000)
     pitidos: list = []
     fines: list = []
     es_voz = medidor or _medidor_de_voz()
-    oido = {"activa": False, "trozos": []}
+    oido = {"activa": False, "trozos": [], "ecos": 0}
+    if pista_antigua is None:
+        pista_antigua = getattr(transcribir, "pista_antigua", None)
+    if es_reinicio is None:
+        from lina.nucleo import comandos as C
+        es_reinicio = C.quiere_reiniciar
 
     def pitido(f):
         pitidos.append((f, reloj()))
@@ -872,6 +900,8 @@ def medir_en_vivo(transcribir, cfg, frases, trampas_vivo, salida=print, entrada=
         texto = transcribir(audio)
         if guardar_transcripcion and oido["activa"]:          # solo dentro de la ventana de una frase del guion
             oido["trozos"].append({"texto": texto, "dur": round(len(audio) / F, 2)})
+        if pista_antigua and oido["activa"] and texto and eco_de_pista(texto, pista_antigua, cfg):
+            oido["ecos"] += 1                                  # solo el número, nunca el texto
         return texto
     a = _AsistenteEnVivo(reloj, atenuador)
     ml = ML.ManosLibres(a, transcribir_y_apuntar, log=lambda m: None, pitido=pitido, reloj=reloj, cfg=cfg)
@@ -917,7 +947,7 @@ def medir_en_vivo(transcribir, cfg, frases, trampas_vivo, salida=print, entrada=
                 ml.modo, a.ordenes[:] = None, []
                 t0, antes, n_bajadas = reloj(), len(pitidos), len(a.bajadas)
                 descartes_antes, pronto_antes = dict(ml.descartes), len(ml.soltadas_pronto)
-                oido["trozos"], oido["activa"] = [], True
+                oido["trozos"], oido["ecos"], oido["activa"] = [], 0, True
                 salida(T("  Ahora."))
                 ventana = (VENTANA_MUDA_S if tipo == "muda" else VENTANA_DOS_S if tipo == "frase" and cosa["forma"] == "dos_tiempos"
                            else VENTANA_UNA_S)
@@ -936,6 +966,10 @@ def medir_en_vivo(transcribir, cfg, frases, trampas_vivo, salida=print, entrada=
                 pitado = [t for fr, t in pitidos[antes:] if fr == 1000]
                 pronto = [t for t in ml.soltadas_pronto[pronto_antes:] if pitado and t < pitado[-1]]
                 extra = {"descartes": descartes, "devuelta_pronto": len(pronto)}
+                pedido = tipo == "frase" and cosa.get("reinicio")
+                if pista_antigua and not pedido:                # al decir tú tu frase de reinicio, lo oído es igual que su eco: ahí no se cuenta
+                    extra["ecos"] = oido["ecos"]
+                extra["reinicio_sin_pedirlo"] = 0 if pedido else sum(1 for o in ordenes if es_reinicio(o))   # habría borrado tu conversación
                 if tipo == "muda":
                     ventanas_mudas.append({"pitido": bool(pitado), "fantasma": ordenes, **extra, **({"transcripcion": trozos} if guardar_transcripcion else {})})
                     salida(T("  → {r}", r=T("ha salido una orden sin que dijeras nada") if ordenes else
@@ -944,6 +978,8 @@ def medir_en_vivo(transcribir, cfg, frases, trampas_vivo, salida=print, entrada=
                 bajada.update(extra)
                 if tipo == "frase":
                     f = {**evaluar_en_vivo(cosa, pitidos[antes:], list(fines), ordenes, t0), **bajada}
+                    if cosa.get("reinicio"):                    # entendida si Lina habría reiniciado (sin hacerlo)
+                        f["reinicio"], f["entendida"] = True, any(es_reinicio(o) for o in ordenes)
                     if guardar_transcripcion:
                         f["transcripcion"], f["oidas"] = trozos, ordenes
                     filas.append(f)
@@ -973,7 +1009,8 @@ def informe_en_vivo(datos, etiqueta, ajustes, condicion, cfg=None):
     if "filtrar_alucinaciones" in ajustes:
         lineas.append(T("filtrar_alucinaciones = {f} · pista_ligera = {p}", f=ajustes["filtrar_alucinaciones"], p=ajustes["pista_ligera"]))
     lineas.append("")
-    filas = datos["frases"]
+    todas_filas = datos["frases"]
+    filas = [f for f in todas_filas if not f.get("reinicio")]   # las veinte de siempre: comparables con las pasadas de antes
     for forma, titulo, que in (("una_frase", T("De un tirón"), T("fin de la frase→pitido")), ("dos_tiempos", T("En dos tiempos"), T("fin del nombre→pitido"))):
         r = resumen([f for f in filas if f["forma"] == forma])
         if r["n"]:
@@ -982,6 +1019,13 @@ def informe_en_vivo(datos, etiqueta, ajustes, condicion, cfg=None):
     total = resumen(filas)
     if total["n"]:
         lineas.append(T("En total: {d} de {n} ({pc} %)", d=total["detectados"], n=total["n"], pc=total["pc"]))
+    de_reinicio = [f for f in todas_filas if f.get("reinicio")]
+    if de_reinicio:
+        r, demas = resumen(de_reinicio), resumen(filas)
+        partes = {forma: resumen([f for f in de_reinicio if f["forma"] == forma]) for forma in ("una_frase", "dos_tiempos")}
+        lineas.append(T("Tus frases de reinicio: nombre {d} de {n} · reinicio entendido {e} de {n} (de un tirón {e1} de {n1}, en dos tiempos {e2} de {n2}) · "
+                        "las demás órdenes del guion: {o} de {m}", d=r["detectados"], n=r["n"], e=r["entendidas"], e1=partes["una_frase"]["entendidas"],
+                        n1=partes["una_frase"]["n"], e2=partes["dos_tiempos"]["entendidas"], n2=partes["dos_tiempos"]["n"], o=demas["entendidas"], m=demas["n"]))
     if any(f.get("ia") for f in filas):
         from lina.nucleo import probar_oye_ia as PIA
         for forma, (si, revisar, n) in PIA.resumen(filas).items():
@@ -999,7 +1043,12 @@ def informe_en_vivo(datos, etiqueta, ajustes, condicion, cfg=None):
         falsas = [x["en_falso"] for x in con_bajada if x.get("en_falso") is not None]
         lineas += ["", T("Bajadas del sonido: con nombre, {a} veces, mediana {ma} antes del pitido · en falso (sin nombre), {f} veces, mediana {mf} bajo, "
                          "{t} en total", a=len(antes), ma=_seg(_mediana(antes)), f=len(falsas), mf=_seg(_mediana(falsas)), t=_seg(sum(falsas) if falsas else 0.0))]
-    todas = filas + [v for v in trampas.values() if isinstance(v, dict)] + list(datos.get("mudas") or [])
+    todas = todas_filas + [v for v in trampas.values() if isinstance(v, dict)] + list(datos.get("mudas") or [])
+    if any("ecos" in x for x in todas):
+        lineas += ["", T("Eco de la pista de antes (tus frases de reinicio o tu vocabulario repetidos por Whisper): {n} trozos",
+                         n=sum(int(x.get("ecos") or 0) for x in todas))]
+    if any("reinicio_sin_pedirlo" in x for x in todas):
+        lineas.append(T("Reinicios que no pediste (habrían borrado tu conversación): {n}", n=sum(int(x.get("reinicio_sin_pedirlo") or 0) for x in todas)))
     descartes = {}
     for x in todas:
         for m, n in (x.get("descartes") or {}).items():
@@ -1019,7 +1068,7 @@ def informe_en_vivo(datos, etiqueta, ajustes, condicion, cfg=None):
         for m in fantasmas:
             lineas.append("  " + T("salió: {o}", o=" | ".join(f"«{o}»" for o in m["fantasma"])))
     lineas += ["", T("Por frase:")]
-    for f in filas:
+    for f in todas_filas:
         estado = (T("sí") + (f" {f['latencia']:.2f} s" if f["latencia"] is not None else "") + (T(", orden sí") if f["entendida"] else T(", orden no"))
                   if f["detectado"] else T("no"))
         if f.get("en_falso") is not None:
@@ -1036,9 +1085,9 @@ def informe_en_vivo(datos, etiqueta, ajustes, condicion, cfg=None):
             lineas.append(f"  {'✘' if _n(v) else '✔'} «{frase}»: {_n(v)}" + extra + (T("  (dudosa: tal cual escrita ya se parece al nombre)") if dudosa else ""))
             if _n(v) and isinstance(v, dict) and v.get("transcripcion"):
                 lineas.append("      " + T("Whisper oyó: {t}", t=" | ".join(f"«{x['texto']}»" for x in v["transcripcion"])[:200]))
-    if any("transcripcion" in f for f in filas):
+    if any("transcripcion" in f for f in todas_filas):
         lineas += ["", T("Lo que transcribió Whisper en cada frase del guion (guardado con --guardar-transcripcion):")]
-        for f in filas:
+        for f in todas_filas:
             trozos = " | ".join(f"«{x['texto']}» ({x['dur']:.1f} s)" for x in f.get("transcripcion", [])) or "—"
             lineas.append(f"  {f['forma']:11} {f['orden']:26} {trozos[:220]}")
             lineas.append("  " + " " * 38 + T("→ orden: {o}", o=" | ".join(f"«{o}»" for o in f.get("oidas", [])) or "—"))
@@ -1237,19 +1286,22 @@ def _whisper(salida):
     from lina.nucleo import modelos as MODELOS
     from lina.nucleo.asistente import prompt_whisper
     from lina.nucleo.constantes import PROMPT_WHISPER_CARACTERES
+    from lina.nucleo import comandos as C
     modelo = MODELOS.cargar_whisper(log=salida)
     pista = prompt_whisper()
+    reinicio = C.prompt_reinicio()
     suelto = config_de_medida()
 
     def transcribir(audio):
         ml = transcribir.oyente                                # el manos libres que lo usa: sus ajustes (pista ligera, filtros) y sus descartes
         cfg = ml.cfg if ml is not None else suelto
-        opciones = ML.opciones_whisper(cfg.nombre, pista, PROMPT_WHISPER_CARACTERES, ligera=cfg.si("pista_ligera"))
+        opciones = ML.opciones_whisper(cfg.nombre, pista, PROMPT_WHISPER_CARACTERES, ligera=cfg.si("pista_ligera"), reinicio=reinicio)
         if ml is not None:
             ml.pista_en_uso = opciones["initial_prompt"]
         segmentos, _ = modelo.transcribe(audio, **opciones)
         return ML.texto_de_segmentos(list(segmentos), filtrar=cfg.si("filtrar_alucinaciones"), al_descartar=ml._descartar if ml is not None else None)
     transcribir.oyente = None
+    transcribir.pista_antigua = pista                          # la de antes, con tus frases de reinicio: para contar en vivo lo que Whisper repite de ella
     return transcribir
 
 
@@ -1394,7 +1446,8 @@ def en_vivo(argv, cfg, etiqueta, salida, entrada, cargar_whisper=None, ejecutar=
         salida(T("Hay una Lina en marcha fuera del servicio: no la toco, y por eso no mido en vivo (os oiríais las dos)."))
         return 2
     ajustes = ajustes_en_uso(cfg)
-    frases = frases_en_vivo(cfg.nombre)
+    from lina.nucleo import comandos as C
+    frases = frases_en_vivo(cfg.nombre, C.frases_de_reinicio())
     trampas_vivo = list(TRAMPAS) if "--trampas" in argv else []
     salida(T("En vivo, con tus ajustes de ahora: detector_voz = {d} · bajar_al_oir_voz = {b} · pista_temprana = {p}", d=ajustes["detector_voz"],
              b=ajustes["bajar_al_oir_voz"], p=ajustes["pista_temprana"]))

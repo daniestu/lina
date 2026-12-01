@@ -488,9 +488,14 @@ def entender_modo_privado(texto):
     return None
 
 
+def frases_de_reinicio(n=2):
+    """Las primeras `n` frases de reinicio, tal como las has escrito en comandos.txt."""
+    return list(_datos()["_reiniciar_originales"][:n])
+
+
 def prompt_reinicio():
     """Pista para Whisper: las dos primeras frases de reinicio, tal como las has escrito."""
-    originales = _datos()["_reiniciar_originales"][:2]
+    originales = frases_de_reinicio()
     return ". ".join(o[:1].upper() + o[1:] for o in originales) + "." if originales else ""
 
 

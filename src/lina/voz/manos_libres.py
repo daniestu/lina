@@ -179,14 +179,25 @@ class Config:
 # ----------------------------------------------------------------------------------------------------------------------
 # Entender la palabra de activación
 # ----------------------------------------------------------------------------------------------------------------------
-def opciones_whisper(nombre, pista, maximo, ligera=False):
+def opciones_whisper(nombre, pista, maximo, ligera=False, reinicio=""):
     """Las opciones de Whisper para oír si te dirigen la palabra: rápido (sin búsqueda en haz) y con el nombre como pista. Las usan el manos libres de
-    verdad (asistente.transcribir_activacion) y el banco `lina probar-voz oye`, para que el banco mida lo mismo que oye Lina. `ligera` (V6): solo el
-    nombre, sin el vocabulario ni las frases de reinicio (lo que Whisper repite cuando inventa)."""
+    verdad (asistente.transcribir_activacion) y el banco `lina probar-voz oye`, para que el banco mida lo mismo que oye Lina. `reinicio` (V6): las
+    frases de reinicio que lleva `pista` (las de `comandos.prompt_reinicio`), que aquí se quitan: con música o ruido es lo que Whisper repetía cuando
+    no entendía, también detrás del nombre, donde se tomaba por orden y borraba la conversación. `ligera` (V6): solo el nombre, sin el vocabulario."""
     from lina.nucleo import idioma as IDI
     nombre = str(nombre or "lina").capitalize()
     base = f"Oye {nombre}. Escucha {nombre}."
-    return {"language": IDI.actual(), "vad_filter": True, "beam_size": 1, "initial_prompt": (base if ligera else f"{base} {pista}")[:maximo]}
+    pista = sin_frases(pista, reinicio)
+    return {"language": IDI.actual(), "vad_filter": True, "beam_size": 1, "initial_prompt": (f"{base} {pista}" if pista and not ligera else base)[:maximo]}
+
+
+def sin_frases(pista, frases):
+    """La pista sin las frases de `frases` («Nueva conversación. Olvida lo anterior.», como las pone `prompt_reinicio`), estén donde estén."""
+    pista = str(pista or "")
+    for frase in re.split(r"(?<=[.!?])\s+", str(frases or "").strip()):
+        if frase:
+            pista = pista.replace(frase, " ")
+    return re.sub(r"\s{2,}", " ", pista).strip()
 
 
 # ---------------------------------------------------------------- V6: lo que Whisper inventa

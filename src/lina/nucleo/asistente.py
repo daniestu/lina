@@ -952,7 +952,8 @@ class Asistente(TareaActual, MixinOrganizacion, MixinPantalla, MixinAjustes, Mix
         """Whisper para escuchar si te dirigen la palabra: rápido (sin búsqueda en haz) y con el nombre como pista."""
         ml = self.manos_libres
         nombre = ml.cfg.nombre if ml else "lina"
-        opciones = ML.opciones_whisper(nombre, prompt_whisper(), PROMPT_WHISPER_CARACTERES, ligera=bool(ml and ml.cfg.si("pista_ligera")))
+        opciones = ML.opciones_whisper(nombre, prompt_whisper(), PROMPT_WHISPER_CARACTERES, ligera=bool(ml and ml.cfg.si("pista_ligera")),
+                                       reinicio=C.prompt_reinicio())   # V6: sin tus frases de reinicio (Whisper las repetía con música)
         if ml:
             ml.pista_en_uso = opciones["initial_prompt"]          # V6: para reconocer cuando Whisper repite su pista
         with self.cerrojo_whisper:
