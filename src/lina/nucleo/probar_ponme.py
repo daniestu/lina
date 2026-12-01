@@ -153,7 +153,10 @@ def solo_clave_gratuita(activo=True):
 
 
 def _asistente():
-    """La Lina de verdad (ajustes, claves, IA y búsqueda), sin Whisper (la frase llega escrita) y sin abrir nada: cada xdg-open se apunta."""
+    """La Lina de verdad (ajustes, claves, IA y búsqueda), sin Whisper (la frase llega escrita) y sin abrir nada: cada xdg-open se apunta. Solo en el
+    entorno aislado de las medidas."""
+    from lina.nucleo import entorno_medida as EM
+    EM.exigir_aislado()
     from lina.nucleo import asistente as A
     from lina.nucleo import herramientas as H
     A.MODELOS.cargar_whisper = lambda *a, **k: MagicMock()

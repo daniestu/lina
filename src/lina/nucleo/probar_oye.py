@@ -1273,7 +1273,13 @@ def principal(argv, salida=print, entrada=input, cargar_whisper=None, ejecutar=s
         if len(argv) < 2:
             salida(T("Dime qué informe:  lina probar-voz oye ia ~/.local/state/lina/probar-oye/…-en-vivo-….json"))
             return 2
-        return PIA.principal_ia(Path(argv[1]).expanduser(), salida=salida)
+        for ruta in argv[1:]:                                 # varios: uno detrás de otro, y se para TODO en el primero que no acabe bien
+            codigo = PIA.principal_ia(Path(ruta).expanduser(), salida=salida)
+            if codigo:
+                if len(argv) > 2:
+                    salida(T("Me paro aquí: no sigo con los demás informes."))
+                return codigo
+        return 0
     if argv[:1] == ["salidas"]:
         nombres, predeterminada = salidas(pactl)
         for n in nombres:
@@ -1434,9 +1440,9 @@ def en_vivo(argv, cfg, etiqueta, salida, entrada, cargar_whisper=None, ejecutar=
     salida("\n" + texto)
     ruta = guardar("en-vivo", {**datos, "condicion": condicion, "ajustes": ajustes}, etiqueta, ajustes["detector_voz"], texto)
     salida(T("\nGuardado en {ruta}", ruta=ruta))
-    if "--con-ia" in argv:
-        from lina.nucleo import probar_oye_ia as PIA
-        return PIA.principal_ia(ruta.with_suffix(".json"), salida=salida)
+    if "--con-ia" in argv:                                   # la IA, solo en el entorno aislado de las medidas
+        from lina.nucleo import entorno_medida as EM
+        return EM.relanzar("probar-voz", ["oye", "ia", str(ruta.with_suffix(".json"))], salida=salida)
     return 0
 
 

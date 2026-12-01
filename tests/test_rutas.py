@@ -13,7 +13,17 @@ def rutas(tmp_path, monkeypatch):
             monkeypatch.delenv(k)
     monkeypatch.setenv("HOME", str(tmp_path))
     from lina.nucleo import rutas as R
-    return importlib.reload(R)
+    antes = dict(vars(R))
+    yield importlib.reload(R)
+    vars(R).update(antes)                    # las rutas de la casa de las pruebas vuelven: una recarga no puede quedarse para las siguientes
+
+
+@pytest.fixture
+def rutas_intactas():
+    from lina.nucleo import rutas as R
+    antes = dict(vars(R))
+    yield
+    vars(R).update(antes)
 
 
 def test_carpetas_xdg_por_defecto(rutas, tmp_path):
@@ -22,7 +32,7 @@ def test_carpetas_xdg_por_defecto(rutas, tmp_path):
     assert rutas.ESTADO == tmp_path / ".local" / "state" / "lina"
 
 
-def test_respeta_variables_xdg(tmp_path, monkeypatch):
+def test_respeta_variables_xdg(tmp_path, monkeypatch, rutas_intactas):
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "cfg"))
     from lina.nucleo import rutas as R
     R = importlib.reload(R)

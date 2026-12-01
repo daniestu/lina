@@ -62,6 +62,7 @@ os.environ.update(
     XDG_CACHE_HOME=str(CASA / ".cache"),
     XDG_RUNTIME_DIR=str(CASA / "run"),
     LINA_PRUEBAS_BASE=str(BASE),                     # las suites (procesos aparte) crean su casa en la misma base
+    LINA_MEDIDA_AISLADA=str(CASA),                   # las pruebas ya son un entorno aislado (casa, rutas y sesión propias): las medidas pueden correr
 )
 
 # Las pruebas son de Arch salvo que digan otra cosa (así dan lo mismo en el equipo de cada uno y en la CI, que es Ubuntu).

@@ -12,14 +12,16 @@ GOOGLE = "AI" + "zaSyEJEMPLOEJEMPLOEJEMPLOEJEMPLO12345"          # con forma de 
 
 
 @pytest.fixture
-def mundo(tmp_path, monkeypatch):
+def mundo(tmp_path, monkeypatch, request):
     """Una casa vacía y un «llavero» falso (secret-tool simulado en memoria)."""
     for k in list(os.environ):
         if k.startswith("XDG_"):
             monkeypatch.delenv(k)
     monkeypatch.setenv("HOME", str(tmp_path))
     from lina.nucleo import rutas as R
+    antes_rutas = dict(vars(R))
     importlib.reload(R)
+    request.addfinalizer(lambda: vars(R).update(antes_rutas))     # las rutas de la casa de las pruebas vuelven después
     from lina.nucleo import ajustes as A
     A._instancia.update(ajustes=None, ruta=None)
     from lina.nucleo import claves as C

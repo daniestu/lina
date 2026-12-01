@@ -33,6 +33,7 @@ AYUDA = N_("""Lina {version}: asistente de voz para el escritorio Linux.
   lina avisos                qué avisos de disco, batería y actualizaciones tienes encendidos y qué dirían ahora
   lina probar-ia [N] [--grabar]         pasa una tanda de frases por tu Lina sin ejecutar nada y comprueba qué herramientas elige el modelo; --comparar enfrenta pasadas
   lina probar-busqueda [gratis|tavily|pago] [N]   20 preguntas típicas con la Lina de un usuario nuevo: ¿responde con fuente? (con tavily o pago, el 90 % de las válidas)
+  lina probar-entorno                  comprueba, sin IA, que el entorno aislado donde corren todas las medidas no toca nada tuyo
   lina tiempos [días|escucha|ia]   en qué fase se va el tiempo de tus peticiones de los últimos días, 14 si no dices (solo números, nada de lo que dices); «escucha»: cómo termina el atajo de escucharte; «ia»: tokens y caché de la IA
   lina manos-libres ORDEN    probar "frase" · eco · nivel   (ajustes del manos libres)
   lina indicador probar      enseña el resplandor de escucha
@@ -77,6 +78,14 @@ def main(argv=None):
     if orden in ("-V", "--version", "version"):
         print(__version__)
         return 0
+    from lina.nucleo import entorno_medida as EM
+    if EM.es_medida(orden, resto):                      # toda medida con la Lina de verdad, en el entorno aislado (nunca con tu estado)
+        if EM.motivo_fuera():
+            return EM.relanzar(orden, resto)
+        if os.environ.get(EM.HIJO):
+            EM.preparar_hijo()
+        if orden == "probar-entorno":
+            return EM.probar_entorno(resto)
     if orden == "run":
         from lina.nucleo import asistente
         asistente.main()

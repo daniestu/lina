@@ -172,7 +172,8 @@ def usuario_nuevo(nivel, obtener_real=None):
     from lina.nucleo import rutas as RUT
     obtener_real = obtener_real or CL.obtener
     claves = {n: obtener_real(n) for n in NIVELES[nivel]}
-    carpeta = tempfile.mkdtemp(prefix="lina-probar-busqueda-")
+    RUT.CACHE.mkdir(parents=True, exist_ok=True)
+    carpeta = tempfile.mkdtemp(prefix="lina-probar-busqueda-", dir=RUT.CACHE)      # dentro del entorno aislado de las medidas, como todo
     from lina.nucleo import registro as REG
     cambios = [(RUT, "CONFIG", RUT.CONFIG.__class__(carpeta) / "config"), (RUT, "ESTADO", RUT.ESTADO.__class__(carpeta) / "estado"),
                (REG, "ARCHIVO_ACCIONES", RUT.ESTADO.__class__(carpeta) / "estado" / "acciones.log"),      # S9g: lo de la medida, no en tu registro
@@ -190,7 +191,10 @@ def usuario_nuevo(nivel, obtener_real=None):
 
 
 def _asistente():
-    """La Lina de verdad sin Whisper; solo puede buscar y leer webs. Devuelve (A, a, resultados de las llamadas a la IA de la pregunta en curso)."""
+    """La Lina de verdad sin Whisper; solo puede buscar y leer webs. Devuelve (A, a, resultados de las llamadas a la IA de la pregunta en curso). Solo en
+    el entorno aislado de las medidas."""
+    from lina.nucleo import entorno_medida as EM
+    EM.exigir_aislado()
     from lina.nucleo import asistente as A
     from lina.nucleo import ia as IA
     A.MODELOS.cargar_whisper = lambda *x, **k: MagicMock()

@@ -541,7 +541,10 @@ def motivo_llamada(motivo):
 
 @contextmanager
 def solo_medida():
-    """Todo lo que se llame dentro, desde cualquier hilo, cuenta como medida: `lina probar-ia` y `lina probar-ponme` pasan por `_atender`, que pone su propio motivo."""
+    """Todo lo que se llame dentro, desde cualquier hilo, cuenta como medida: `lina probar-ia` y `lina probar-ponme` pasan por `_atender`, que pone su propio motivo.
+    Solo en el entorno aislado de las medidas (entorno_medida): fuera, se niega a empezar."""
+    from lina.nucleo import entorno_medida as EM
+    EM.exigir_aislado()
     _motivo_fijo[0] = "medida"
     en_medida = getattr(PRES, "EN_MEDIDA", None)
     if en_medida is not None:
