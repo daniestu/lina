@@ -607,6 +607,10 @@ class Segmentador:
 BAJADA_TRAS_S = 0.25              # V6: voz seguida que hace falta para bajar el sonido (no se baja por un golpe o un ruido corto)
 BAJADA_MIRAR_S = 1.2              # V6: si la voz sigue, a este tiempo Whisper mira si empezaba con el nombre; si no, el sonido vuelve ya
 BAJADA_GRACIA_S = 1.5             # V6: si la voz acabó y no hubo nombre en este tiempo, el sonido vuelve (aunque el trozo siga abierto)
+PAUSA_FALSA_S = 10.0              # V6: tras una bajada en falso (la voz no era para Lina), tanto sin volver a bajar al oír una voz; cada voz cercana que
+#                                   se oiga en la pausa la alarga otro tanto (la charla sigue), así que solo se vuelve a bajar tras ese rato de silencio
+PAUSA_FALSA_MAX_S = 60.0          # V6: tope de esa pausa, que se dobla mientras sigan las bajadas en falso (10, 20, 40, 60 s)
+PAUSA_FALSA_SEGUIDA_S = 30.0      # V6: una bajada en falso a menos de esto del final de la pausa anterior cuenta como «siguen» (la conversación sigue)
 BAJADA_VOZ_RELATIVA = 0.4         # V6: sin bajada_voz_minima, solo se baja con una voz de al menos el 40 % de la altura de la tuya
 
 
@@ -739,6 +743,11 @@ class ManosLibres:
         self.pista_en_uso = ""            # V6: la pista que se le acaba de dar a Whisper (para reconocer su eco)
         self.descartes = {}               # V6: lo descartado por inventado: {motivo: veces}
         self.soltadas_pronto = []         # V6: horas en que la comprobación temprana devolvió el volumen
+        self._bajada_t = None             # V6: cuándo se bajó el sonido provisionalmente (para la duración de una bajada en falso)
+        self._para_lina_t = -1.0          # V6: la última vez que un trozo fue para Lina (el nombre, o un seguimiento atendido)
+        self._sin_bajar_hasta = 0.0       # V6: tras una bajada en falso, no se vuelve a bajar hasta aquí
+        self._pausa_falsa = 0.0           # V6: la última pausa que se puso (0 = ninguna en curso)
+        self._ultima_falsa = None         # V6: cuándo acabó la última pausa (para saber si las bajadas en falso siguen)
         self._juez = None                 # V6: el Silero que mira si un trozo lleva voz humana de verdad
         self._oido = None                 # V6: el Silero de la bajada (aparte del que corta las frases): se carga al usarla
         self._oido_roto = False
@@ -959,7 +968,7 @@ class ManosLibres:
         motivo = self.pausa()
         if motivo:
             self.seg.reiniciar()
-            self._soltar_provisional()
+            self._soltar_provisional(falsa=False)            # lo has pausado tú: no se sabe si era para Lina
             self._reiniciar_bajada()
             self._pista_hecha = self._pitado = False
             if motivo != self.ultimo_motivo_pausa and motivo in ("juego", "modo privado"):
@@ -1055,9 +1064,13 @@ class ManosLibres:
         if self._racha:
             self._desde_voz.append(b)
         tras = int(round(BAJADA_TRAS_S * FRECUENCIA / BLOQUE))
-        if (not self._provisional and not self._soltada and self._racha >= tras and self._fuertes >= 3 and self.modo != "orden"
-                and not getattr(self, "_sonido_bajado", False) and self._suena_algo()):
+        bajaria = (not self._provisional and not self._soltada and self._racha >= tras and self._fuertes >= 3 and self.modo != "orden"
+                   and not getattr(self, "_sonido_bajado", False))
+        if bajaria and self.reloj() < self._sin_bajar_hasta:
+            self._sin_bajar_hasta = self._ultima_falsa = max(self._sin_bajar_hasta, self.reloj() + self._pausa_falsa)   # la charla sigue: la pausa también
+        elif bajaria and self._suena_algo():
             self._provisional = True
+            self._bajada_t = self.reloj()
             self._bajar(int(self.cfg.numero("bajada_provisional")))
         if self._provisional and not self._mirado and not self._pitado and self.modo != "orden" and self._racha and not self._sin_voz:
             if len(self._desde_voz) * BLOQUE >= (BAJADA_MIRAR_S + 0.3) * FRECUENCIA:     # 1,2 s de voz (y 0,3 s de antes)
@@ -1073,9 +1086,42 @@ class ManosLibres:
                     self._provisional, self._soltada = False, True
                     self.soltadas_pronto.append(self.reloj())
                     self._subir()
+                    self._bajada_en_falso()
         if self._provisional and self._fin_voz_t is not None and self.reloj() - self._fin_voz_t > BAJADA_GRACIA_S and self.modo != "orden":
             self._provisional, self._fin_voz_t = False, None
             self._subir()
+            self._bajada_en_falso()
+
+    def _bajada_en_falso(self):
+        """V6: el sonido se bajó al oír una voz y no era para Lina (un hecho: ni el nombre ni un seguimiento atendido desde que bajó). Se apunta (la hora
+        y cuánto duró, nada de lo dicho) y no se vuelve a bajar en PAUSA_FALSA_S, contados desde la última voz cercana (cada una que se oiga en la pausa la alarga); si siguen (la
+        siguiente llega antes de PAUSA_FALSA_SEGUIDA_S tras acabar la pausa anterior), la pausa se dobla hasta PAUSA_FALSA_MAX_S. En una conversación
+        seguida, baja solo la primera vez."""
+        ahora = self.reloj()
+        if self._bajada_t is None or self._para_lina_t >= self._bajada_t:
+            self._bajada_t = None
+            return
+        duracion, self._bajada_t = ahora - self._bajada_t, None
+        sigue = self._ultima_falsa is not None and self._pausa_falsa and ahora - self._ultima_falsa <= PAUSA_FALSA_SEGUIDA_S
+        self._pausa_falsa = min(self._pausa_falsa * 2, PAUSA_FALSA_MAX_S) if sigue else PAUSA_FALSA_S
+        self._sin_bajar_hasta = ahora + self._pausa_falsa
+        self._ultima_falsa = self._sin_bajar_hasta
+        anotar = getattr(self.a, "_anotar_escucha", None)
+        if anotar:
+            try:
+                anotar("bajada_en_falso", hora=time.strftime("%H:%M"), bajada_ms=duracion * 1000, pausa=self._pausa_falsa)
+            except Exception as e:
+                self.log(f"Manos libres: no he podido apuntar la bajada en falso ({type(e).__name__})")
+
+    def _para_lina(self):
+        """V6: este trozo era para Lina: la bajada no fue en falso, y la pausa tras las bajadas en falso se acaba (vuelve a empezar por PAUSA_FALSA_S)."""
+        self._para_lina_t = self.reloj()
+        self.olvidar_pausa_falsa()
+
+    def olvidar_pausa_falsa(self):
+        """V6: sin pausa tras bajadas en falso: la próxima voz cercana vuelve a bajar el sonido, y una bajada en falso vuelve a empezar por
+        PAUSA_FALSA_S. También lo usa el banco en vivo, para que cada frase del guion se mida como si fuera la primera."""
+        self._sin_bajar_hasta, self._pausa_falsa, self._ultima_falsa = 0.0, 0.0, None
 
     def _descartar(self, motivo):
         """V6: algo que Whisper ha devuelto no se toma por orden (lo ha inventado): se cuenta y queda en el registro, sin el texto."""
@@ -1117,17 +1163,21 @@ class ManosLibres:
             return True
         return False
 
-    def _soltar_provisional(self):
+    def _soltar_provisional(self, falsa=True):
         """La bajada provisional, al terminar el trozo: si te oyó el nombre y espera la orden, baja del todo (al volumen_al_escuchar) y sigue así (lo
-        sube la espera de la orden al acabar); si no, vuelve como estaba."""
+        sube la espera de la orden al acabar); si no, vuelve como estaba (y, si no era para Lina, cuenta como bajada en falso)."""
         if not self._provisional:
             return
         self._provisional = False
         if self.modo == "orden":
+            self._bajada_t = None
             self._bajar()
             self._sonido_bajado = True
             return
         self._subir()
+        if falsa:
+            self._bajada_en_falso()
+        self._bajada_t = None
 
     def _pista_temprana(self):
         """Con `pista_temprana`: si el trozo pasa de 1,5 s, Whisper mira su principio en cuanto lo tiene; si empieza con el nombre, pita ya (y baja el
@@ -1143,6 +1193,7 @@ class ManosLibres:
         except Exception:
             return
         if texto and not es_ruido(texto) and buscar_activacion(texto, self.cfg)[0]:
+            self._para_lina()
             self.log("Manos libres: te he oído el nombre al principio de la frase; aviso ya")
             self.pitido(1000)
             self._pitado = True
@@ -1165,6 +1216,7 @@ class ManosLibres:
         ahora = self.reloj()
         activada, orden = buscar_activacion(texto, self.cfg)
         if activada:
+            self._para_lina()
             self.modo = None
             self.seguimiento_hasta = 0.0
             self._nueva_peticion()
@@ -1198,6 +1250,7 @@ class ManosLibres:
             self.seguimiento_hasta = 0.0                      # una sola frase de seguimiento por respuesta
             orden = limpiar_orden(texto)
             if len(orden.split()) >= 2:
+                self._para_lina()
                 self._nueva_peticion()
                 self.log(f"Manos libres: seguimiento sin nombre «{orden}»")
                 self.a.atender_manos_libres(orden)

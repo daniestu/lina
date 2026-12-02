@@ -912,6 +912,8 @@
 "posibles cortes a destiempo     {n}   (volviste a pulsar menos de {s} después de un corte)" = "possible early cuts               {n}   (you pressed again less than {s} after a cut)"
 "Pulsaciones justo después de un corte (ignoradas): {n}" = "Presses right after a cut (ignored): {n}"
 "«Oye Lina» con algo sonando: {n}" = "«Oye Lina» with something playing: {n}"
+"Bajadas del sonido en falso (manos libres, la voz no era para Lina): {n} en {d} días   duraron {ms} (mediana)" = "False sound lowerings (hands-free, the voice was not for Lina): {n} over {d} days   lasted {ms} (median)"
+"el día con más: {dia}, {n}   ·   veces que la pausa llegó al tope (conversación larga): {t}" = "busiest day: {dia}, {n}   ·   times the pause reached its cap (long conversation): {t}"
 "de una frase (todo con el sonido alto)   {n}  ({pc})" = "in one sentence (all with the sound up)  {n}  ({pc})"
 "en dos tiempos                          {n}  ({pc})   bajó {ms} tras el pitido (mediana)" = "in two steps                            {n}  ({pc})   lowered {ms} after the beep (median)"
 "empezaste a hablar antes de que bajara {n}" = "you started talking before it lowered  {n}"

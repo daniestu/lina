@@ -4,6 +4,7 @@
 nivel provisional (bajada_provisional, que admite también el 20 % de siempre) y, al oír el nombre, al de siempre; solo con una voz cercana (bajada_voz
 _minima, o el 40 % de la tuya); tras 0,25 s seguidos; y vuelve antes si a 1,2 s la voz no empezaba con el nombre, o si la voz acaba y no hay nombre en
 1,5 s. Y en el modo en vivo, lo que transcribió Whisper, solo si se pide. Sin micrófono, sin Whisper, sin el modelo de verdad y sin tocar el volumen."""
+import datetime
 import json
 from unittest.mock import MagicMock
 
@@ -12,6 +13,7 @@ import pytest
 
 from lina.nucleo import ajustes as AJ
 from lina.nucleo import probar_oye as PO
+from lina.nucleo import tiempos as TIE
 from lina.voz import atenuador as ATE
 from lina.voz import manos_libres as ML
 
@@ -326,3 +328,142 @@ def test_quien_instala_desde_cero_tiene_la_bajada_apagada_y_al_35_si_la_enciende
     assert "\nbajar_al_oir_voz = false\n" in texto and "\nbajada_provisional = 35\n" in texto
     cfg = ML.Config(ajustes=AJ.Ajustes(ruta, log=lambda m: None))
     assert not cfg.si("bajar_al_oir_voz") and cfg.numero("bajada_provisional") == 35
+
+
+# ---------------------------------------------------------------- tras una bajada en falso, una pausa (una conversación seguida no baja con cada frase)
+class LinaQueApunta(Lina):
+    def __init__(self, reloj):
+        super().__init__(reloj)
+        self.escuchas = []
+
+    def _anotar_escucha(self, fin, **datos):
+        self.escuchas.append((fin, datos))
+
+
+@pytest.fixture
+def conversando(tmp_path, monkeypatch):
+    """Como `oyente`, pero el asistente apunta en escuchas lo que le llega (el registro de verdad lo prueba aparte)."""
+    monkeypatch.setattr(ML, "DetectorSilero", Detector)
+    monkeypatch.setattr(ML, "leer_nivel", lambda archivo=None: None)
+
+    def crear(transcribir, **valores):
+        ruta = tmp_path / "ml.txt"
+        ruta.write_text("nombre = lina\nbajar_al_oir_voz = si\n" + "".join(f"{k} = {v}\n" for k, v in valores.items()))
+        t = {"ahora": 0.0}
+        a = LinaQueApunta(lambda: t["ahora"])
+        ml = ML.ManosLibres(a, transcribir, log=lambda m: None, pitido=lambda f: None, reloj=lambda: t["ahora"], cfg=ML.Config(ruta=ruta),
+                            pactl=lambda *x, **k: "")
+        ml._suena_algo = lambda: True
+        ml._sonido_en_espera_de_orden = lambda: None
+
+        def dar(audio):
+            for i in range(0, len(audio) - B + 1, B):
+                t["ahora"] += B / F
+                ml.procesar_bloque(audio[i:i + B])
+        return ml, a, dar
+    return crear
+
+
+def frases_de_charla(n, voz_s=2.0, entre_s=1.5):
+    """n frases seguidas, sin el nombre, con la tele de fondo: dos personas comentando un partido."""
+    return np.concatenate([np.concatenate([musica(voz_s) + voz(voz_s), musica(entre_s)]) for _ in range(n)])
+
+
+def test_en_una_conversacion_seguida_baja_solo_la_primera_vez(conversando):
+    ml, a, dar = conversando(lambda x: "qué paradón")
+    dar(musica(1))
+    dar(frases_de_charla(30))                                               # ~105 s de charla, una frase cada 3,5 s
+    assert [x for x, _ in acciones(a)] == ["baja", "sube"]                    # la primera; luego cada frase alarga la pausa y no vuelve a bajar
+    falsas = [d for fin, d in a.escuchas if fin == "bajada_en_falso"]
+    assert len(falsas) == 1 and 500 <= falsas[0]["bajada_ms"] <= 2000 and falsas[0]["pausa"] == ML.PAUSA_FALSA_S
+    assert set(falsas[0]) == {"hora", "bajada_ms", "pausa"}                   # la hora y cuánto duró; nada de lo dicho
+
+
+def test_si_siguen_las_bajadas_en_falso_la_pausa_se_dobla_hasta_el_tope(conversando):
+    ml, a, dar = conversando(lambda x: "qué paradón")
+    for _ in range(6):                                                       # un comentario poco después de acabar cada pausa: la charla sigue, espaciada
+        dar(musica(max(0.0, ml._sin_bajar_hasta - ml.reloj()) + 0.5))
+        dar(np.concatenate([musica(2) + voz(2), musica(2)]))
+    assert [d["pausa"] for fin, d in a.escuchas if fin == "bajada_en_falso"] == [10.0, 20.0, 40.0, 60.0, 60.0, 60.0]
+
+
+def test_tras_un_rato_sin_bajadas_en_falso_la_pausa_vuelve_a_10(conversando):
+    ml, a, dar = conversando(lambda x: "qué paradón")
+    dar(np.concatenate([musica(1), musica(2) + voz(2), musica(2)]))
+    dar(musica(ML.PAUSA_FALSA_S + ML.PAUSA_FALSA_SEGUIDA_S + 2))             # la charla se acabó
+    dar(np.concatenate([musica(2) + voz(2), musica(2)]))
+    assert [d["pausa"] for fin, d in a.escuchas if fin == "bajada_en_falso"] == [10.0, 10.0]
+
+
+def test_oye_lina_fuera_de_la_pausa_baja_como_hasta_ahora(conversando):
+    oido = {"t": "qué paradón"}
+    ml, a, dar = conversando(lambda x: oido["t"], detector_voz="silero")
+    dar(np.concatenate([musica(1), musica(2) + voz(2), musica(2)]))          # una frase de la charla: baja en falso y pone la pausa
+    dar(musica(ML.PAUSA_FALSA_S))                                             # pasa la pausa
+    oido["t"] = "Oye Lina"
+    n = len(a.volumen)
+    dar(np.concatenate([musica(0.8) + voz(0.8), musica(1.5)]))
+    assert acciones(a)[n:] == [("baja", 35), ("baja", None)]                  # al provisional y, con el nombre, del todo: como siempre
+    assert ml.modo == "orden" and [fin for fin, _ in a.escuchas].count("bajada_en_falso") == 1
+
+
+def test_oye_lina_dentro_de_la_pausa_te_oye_sin_bajar_antes_y_acaba_la_pausa(conversando):
+    oido = {"t": "qué paradón"}
+    ml, a, dar = conversando(lambda x: oido["t"], detector_voz="silero")
+    dar(np.concatenate([musica(1), musica(2) + voz(2), musica(1)]))
+    oido["t"] = "Oye Lina"
+    n = len(a.volumen)
+    dar(np.concatenate([musica(0.8) + voz(0.8), musica(1.5)]))                # dentro de los 10 s
+    assert acciones(a)[n:] == [] and ml.modo == "orden"                       # te oye igual (como antes de V6), sin la bajada temprana
+    assert ml._sin_bajar_hasta == 0.0 and ml._pausa_falsa == 0.0              # has llamado a Lina: la pausa se acaba
+
+
+def test_una_orden_con_el_nombre_no_cuenta_como_bajada_en_falso(conversando):
+    ml, a, dar = conversando(lambda x: "Oye Lina pon la radio", detector_voz="silero")
+    dar(np.concatenate([musica(1), musica(2) + voz(2), musica(2)]))
+    assert a.ordenes and ("sube", None) in acciones(a)
+    assert not [fin for fin, _ in a.escuchas if fin == "bajada_en_falso"] and ml._sin_bajar_hasta == 0.0
+
+
+def test_en_pausa_no_cuenta_como_bajada_en_falso(conversando):
+    ml, a, dar = conversando(lambda x: "qué paradón")
+    dar(np.concatenate([musica(1), musica(0.6) + voz(0.6)]))                  # baja...
+    assert acciones(a) == [("baja", 35)]
+    a.modo_privado = True                                                     # ...y pones el modo privado
+    dar(musica(1))
+    assert ("sube", None) in acciones(a) and not a.escuchas and ml._sin_bajar_hasta == 0.0
+
+
+def test_el_banco_en_vivo_mide_cada_frase_como_la_primera():
+    ml = ML.ManosLibres.__new__(ML.ManosLibres)
+    ml._sin_bajar_hasta, ml._pausa_falsa, ml._ultima_falsa = 99.0, 40.0, 50.0
+    ml.olvidar_pausa_falsa()
+    assert (ml._sin_bajar_hasta, ml._pausa_falsa, ml._ultima_falsa) == (0.0, 0.0, None)
+    fuente = (PO.__file__)
+    assert "ml.olvidar_pausa_falsa()" in open(fuente, encoding="utf-8").read()
+
+
+# ---------------------------------------------------------------- el registro de las bajadas en falso (escuchas.jsonl) y  lina tiempos escucha
+def test_la_bajada_en_falso_se_apunta_solo_con_la_hora_y_la_duracion(tmp_path):
+    hoy = datetime.date(2026, 12, 3)
+    archivo = tmp_path / "escuchas.jsonl"
+    for hora, ms, pausa in (("21:05", 960, 10), ("21:07", 480, 20), ("22:40", 1200, 60)):
+        assert TIE.apuntar_escucha(TIE.registro_escucha("bajada_en_falso", hora=hora, bajada_ms=ms, pausa=pausa, hoy=hoy), archivo)
+    TIE.apuntar_escucha(TIE.registro_escucha("bajada_en_falso", hora="21:05", bajada_ms=500, hoy=hoy) | {"texto": "qué paradón"}, archivo)
+    lineas = [json.loads(x) for x in archivo.read_text().splitlines()]
+    assert lineas[0] == {"dia": "2026-12-03", "fin": "bajada_en_falso", "hora": "21:05", "bajada_ms": 960, "pausa": 10.0}
+    assert all("texto" not in x for x in lineas)                                 # lo que se dijo no entra nunca
+    for mal in ({"hora": "21:05"}, {"hora": "9 de la noche", "bajada_ms": 1}, {"hora": "21:05:33", "bajada_ms": 1}):
+        with pytest.raises(ValueError):
+            TIE.registro_escucha("bajada_en_falso", hoy=hoy, **mal)
+    with pytest.raises(ValueError):
+        TIE.registro_escucha("silencio", hora="21:05", hoy=hoy)                  # las demás escuchas siguen sin hora
+    otro = tmp_path / "otro.jsonl"
+    TIE.apuntar_escucha({"dia": "2026-12-03", "fin": "silencio", "hora": "21:05", "bajada_ms": 3, "pausa": 10}, otro)
+    assert json.loads(otro.read_text()) == {"dia": "2026-12-03", "fin": "silencio"}  # ni aunque se la pasen
+    salida = []
+    TIE.principal_escucha([], salida=salida.append, archivo=archivo, hoy=hoy)
+    txt = "\n".join(salida)
+    assert "Bajadas del sonido en falso (manos libres, la voz no era para Lina): 4 en 1 días" in txt and "0,7 s (mediana)" in txt
+    assert "el día con más: 2026-12-03, 4" in txt and "(conversación larga): 1" in txt
+    assert "Escuchas con el atajo, últimos 14 días: 0" in txt                    # no se cuentan como escuchas del atajo

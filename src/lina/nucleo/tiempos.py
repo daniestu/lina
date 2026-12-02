@@ -11,6 +11,7 @@ tamaño del principio fijo (instrucciones y herramientas) y una huella de 8 cara
 Solo el día, sin hora. `lina tiempos ia [días]` dice si la caché de Gemini se aprovecha y cuánto pesa el tamaño, con el criterio de la fila V4."""
 import datetime
 import json
+import re
 import statistics
 import time
 from contextlib import contextmanager
@@ -36,9 +37,11 @@ ANCHO_ETIQUETA = 30
 
 ARCHIVO_ESCUCHAS = RUT.ESTADO / "escuchas.jsonl"
 MAX_LINEAS_ESCUCHAS = 5000           # ~450 KB: meses de uso
-FINES = ("silencio", "pulsacion", "nada", "tope", "pulsacion_ignorada", "oye_lina")
-# lo ÚNICO que se guarda de una escucha; «oye_lina» (V14a) es una activación por manos libres con algo sonando: su forma y números
-CAMPOS_ESCUCHA = ("dia", "fin", "ajuste", "silencio", "dur", "espera", "tras_corte", "forma", "bajado_ms", "voz_antes")
+FINES = ("silencio", "pulsacion", "nada", "tope", "pulsacion_ignorada", "oye_lina", "bajada_en_falso")
+# lo ÚNICO que se guarda de una escucha; «oye_lina» (V14a) es una activación por manos libres con algo sonando: su forma y números; «bajada_en_falso»
+# (V6) es una vez que el manos libres bajó el sonido al oír una voz que no era para Lina: la hora (solo hora y minuto), cuánto duró y la pausa que puso
+CAMPOS_ESCUCHA = ("dia", "fin", "ajuste", "silencio", "dur", "espera", "tras_corte", "forma", "bajado_ms", "voz_antes", "hora", "bajada_ms", "pausa")
+CAMPOS_FALSA = ("hora", "bajada_ms", "pausa")      # solo de una bajada en falso
 FORMAS_OYE = ("una_frase", "dos_tiempos", "sin_orden")
 TRAS_CORTE_MAX = 10.0                # volver a pulsar antes de esto tras un corte por silencio cuenta como «posible corte a destiempo»
 DIAS_ESCUCHA = 14
@@ -236,11 +239,22 @@ def _linea_llamadas(registros, salida):
 
 
 # ======================= escuchas del atajo (V3c) =======================
-def registro_escucha(fin, ajuste=None, silencio=None, dur=None, espera=None, tras_corte=None, hoy=None, forma=None, bajado_ms=None, voz_antes=None):
-    """La línea de una escucha: el modo de terminar, el día (sin hora) y números. Nada más, por construcción."""
+def registro_escucha(fin, ajuste=None, silencio=None, dur=None, espera=None, tras_corte=None, hoy=None, forma=None, bajado_ms=None, voz_antes=None,
+                     hora=None, bajada_ms=None, pausa=None):
+    """La línea de una escucha: el modo de terminar, el día y números. Solo una bajada en falso lleva además la hora (HH:MM, para ver cuándo pasan en
+    tu uso). Nada más, por construcción."""
+    falsa = fin == "bajada_en_falso"
     if fin not in FINES or (fin == "oye_lina") != (forma is not None) or (forma is not None and forma not in FORMAS_OYE):
         raise ValueError(fin)
+    if falsa != (bajada_ms is not None) or (hora is not None and (not falsa or not re.fullmatch(r"(?:[01]\d|2[0-3]):[0-5]\d", str(hora)))):
+        raise ValueError(fin)
     reg = {"dia": (hoy or datetime.date.today()).isoformat(), "fin": fin}
+    if falsa:
+        if hora is not None:
+            reg["hora"] = str(hora)
+        reg["bajada_ms"] = int(round(float(bajada_ms)))
+        if pausa is not None:
+            reg["pausa"] = round(float(pausa), 1)
     if forma is not None:
         reg["forma"] = forma
     if bajado_ms is not None:
@@ -272,8 +286,10 @@ def _anadir(archivo, reg, campos, maximo):
 
 
 def apuntar_escucha(reg, archivo=None):
-    """Añade la línea (solo con los campos permitidos) y recorta el archivo a las últimas MAX_LINEAS_ESCUCHAS. Nunca falla."""
-    return _anadir(archivo or ARCHIVO_ESCUCHAS, reg, CAMPOS_ESCUCHA, MAX_LINEAS_ESCUCHAS)
+    """Añade la línea (solo con los campos permitidos) y recorta el archivo a las últimas MAX_LINEAS_ESCUCHAS. Nunca falla. La hora solo la lleva una
+    bajada en falso: en las demás escuchas no entra aunque venga."""
+    campos = CAMPOS_ESCUCHA if isinstance(reg, dict) and reg.get("fin") == "bajada_en_falso" else tuple(c for c in CAMPOS_ESCUCHA if c not in CAMPOS_FALSA)
+    return _anadir(archivo or ARCHIVO_ESCUCHAS, reg, campos, MAX_LINEAS_ESCUCHAS)
 
 
 def leer_escuchas(archivo=None, dias=DIAS_ESCUCHA, hoy=None):
@@ -303,7 +319,8 @@ def resumir_escuchas(registros):
     """Por cada valor de silencio con el ajuste activo: cuántas cortó solo, cuántas acabaste pulsando, «No te he oído», tope, posibles cortes a destiempo y
     pulsaciones ignoradas; y las de doble pulsación (ajuste apagado)."""
     oye = resumir_oye([r for r in registros if r["fin"] == "oye_lina"])
-    registros = [r for r in registros if r["fin"] != "oye_lina"]
+    falsas = resumir_falsas([r for r in registros if r["fin"] == "bajada_en_falso"])
+    registros = [r for r in registros if r["fin"] not in ("oye_lina", "bajada_en_falso")]
     con, sin = {}, []
     ignoradas = sum(1 for r in registros if r["fin"] == "pulsacion_ignorada")
     for r in registros:
@@ -321,7 +338,7 @@ def resumir_escuchas(registros):
                         "espera_corte": (statistics.mean(esperas) if esperas else None, _mediana(esperas)),
                         "espera_pulsando": _mediana([r["espera"] for r in por["pulsacion"] if "espera" in r]),
                         "a_destiempo": sum(1 for r in rs if "tras_corte" in r)})
-    return {"n": len(registros) - ignoradas, "ignoradas": ignoradas, "con": bloques, "oye": oye,
+    return {"n": len(registros) - ignoradas, "ignoradas": ignoradas, "con": bloques, "oye": oye, "falsas": falsas,
             "sin": {"n": len(sin), "dur": statistics.mean([r["dur"] for r in sin if "dur" in r]) if any("dur" in r for r in sin) else None}}
 
 
@@ -335,6 +352,28 @@ def resumir_oye(registros):
     return {"n": len(registros), "por": {f: len(v) for f, v in por.items()}, "voz_antes": antes, "con_orden": con_orden, "alto": alto,
             "bajado_ms": _mediana([r["bajado_ms"] for r in por["dos_tiempos"] if isinstance(r.get("bajado_ms"), (int, float))]),
             "supera": con_orden > 0 and alto * 5 > con_orden}
+
+
+def resumir_falsas(registros):
+    """V6: las bajadas del sonido al oír una voz que no era para Lina: cuántas, cuánto duraron (mediana), el día con más y cuántas pausas llegaron
+    al tope (conversación larga)."""
+    dur = [r["bajada_ms"] for r in registros if isinstance(r.get("bajada_ms"), (int, float))]
+    por_dia = {}
+    for r in registros:
+        por_dia[r["dia"]] = por_dia.get(r["dia"], 0) + 1
+    dia = max(sorted(por_dia), key=lambda d: por_dia[d]) if por_dia else None
+    return {"n": len(registros), "ms": _mediana(dur), "dias": len(por_dia), "dia_max": dia, "max": por_dia.get(dia, 0),
+            "al_tope": sum(1 for r in registros if isinstance(r.get("pausa"), (int, float)) and r["pausa"] >= 60)}
+
+
+def _informe_falsas(f, salida):
+    if not f["n"]:
+        return
+    ms = "-" if f["ms"] is None else _s(f["ms"] / 1000)
+    salida(T("Bajadas del sonido en falso (manos libres, la voz no era para Lina): {n} en {d} días   duraron {ms} (mediana)", n=f["n"], d=f["dias"],
+             ms=ms))
+    salida("  " + T("el día con más: {dia}, {n}   ·   veces que la pausa llegó al tope (conversación larga): {t}", dia=f["dia_max"], n=f["max"],
+                    t=f["al_tope"]))
 
 
 def _informe_oye(o, salida):
@@ -371,7 +410,7 @@ def principal_escucha(argv, salida=print, archivo=None, hoy=None):
             return 2
     archivo = archivo or ARCHIVO_ESCUCHAS
     r = resumir_escuchas(leer_escuchas(archivo, dias, hoy))
-    if not r["n"] and not r["ignoradas"] and not r["oye"]["n"]:
+    if not r["n"] and not r["ignoradas"] and not r["oye"]["n"] and not r["falsas"]["n"]:
         salida(T("Todavía no hay escuchas del atajo apuntadas en los últimos {d} días.", d=dias))
         return 0
     salida(T("Escuchas con el atajo, últimos {d} días: {n}", d=dias, n=r["n"]))
@@ -390,6 +429,7 @@ def principal_escucha(argv, salida=print, archivo=None, hoy=None):
     if r["sin"]["n"]:
         salida("  " + T("Con doble pulsación: {n}   duración media {dur}", n=r["sin"]["n"], dur=_seg(r["sin"]["dur"])))
     _informe_oye(r["oye"], salida)
+    _informe_falsas(r["falsas"], salida)
     salida(T("Se guardan solo el modo de terminar, el día y tiempos en {archivo}; lo borras con:  lina olvidar tiempos", archivo=archivo))
     return 0
 
@@ -669,7 +709,7 @@ def principal(argv, salida=print, archivo=None, archivo_escuchas=None, ahora=Non
     escuchas = leer_escuchas(archivo_escuchas)
     if escuchas:
         salida(T("Escuchas con el atajo en los últimos {d} días: {n} (el detalle:  lina tiempos escucha)", d=DIAS_ESCUCHA,
-                 n=sum(1 for e in escuchas if e["fin"] != "pulsacion_ignorada")))
+                 n=sum(1 for e in escuchas if e["fin"] not in ("pulsacion_ignorada", "bajada_en_falso"))))
     salida(T("Solo se guardan números, en {archivo}", archivo=archivo or ARCHIVO))
     salida(T("Se borran con:  lina olvidar tiempos"))
     return 0

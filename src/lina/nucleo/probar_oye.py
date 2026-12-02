@@ -945,6 +945,7 @@ def medir_en_vivo(transcribir, cfg, frases, trampas_vivo, salida=print, entrada=
                     salida(T("\nFrase {k} de {n} (trampa: no debería activarse): di  «{dicho}»", k=k, n=len(plan), dicho=cosa))
                 dormir(ANTES_DE_HABLAR_S)
                 ml.modo, a.ordenes[:] = None, []
+                ml.olvidar_pausa_falsa()                 # cada frase del guion, como si fuera la primera: un guion no es una conversación
                 t0, antes, n_bajadas = reloj(), len(pitidos), len(a.bajadas)
                 descartes_antes, pronto_antes = dict(ml.descartes), len(ml.soltadas_pronto)
                 oido["trozos"], oido["ecos"], oido["activa"] = [], 0, True
