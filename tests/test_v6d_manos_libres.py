@@ -96,7 +96,7 @@ def oyente(tmp_path, transcribir, suena=True, **valores):
 def test_los_tres_ajustes_y_sus_valores_de_fabrica():
     esq = AJ.ESQUEMA["activacion"]
     assert esq["detector_voz"][0] == "volumen" and esq["detector_voz"][2] == ("volumen", "silero")
-    assert esq["bajar_al_oir_voz"][0] is False and esq["pista_temprana"][0] is False      # hasta que la medida diga lo contrario
+    assert esq["bajar_al_oir_voz"][0] is True and esq["pista_temprana"][0] is False       # la bajada, de fábrica desde el 2026-12-02 (provisional)
     for k in ("detector_voz", "bajar_al_oir_voz", "pista_temprana"):
         assert AJ.PLANAS[k] == ("activacion", k) and k in ML.PREDETERMINADOS
     with pytest.raises(ValueError):
@@ -156,22 +156,32 @@ def test_el_segmentador_por_voz_respeta_el_tope_y_lo_corto():
 def test_si_suena_algo_y_hablas_baja_y_vuelve_si_no_era_para_lina(tmp_path):
     ml, a, pitidos, dar = oyente(tmp_path, lambda x: "qué día hace hoy", detector_voz="silero", bajar_al_oir_voz="si")
     dar(np.concatenate([musica(1), musica(1.5) + voz(1.5), musica(2)]))
-    assert a.volumen == ["baja 50", "sube"] and not pitidos
+    assert a.volumen == ["baja 35", "sube"] and not pitidos                         # al 35 %, el de fábrica
 
 
 def test_si_era_el_nombre_el_sonido_sigue_bajo_mientras_espera_la_orden(tmp_path):
     ml, a, pitidos, dar = oyente(tmp_path, lambda x: "Oye Lina", detector_voz="silero", bajar_al_oir_voz="si")
     dar(np.concatenate([musica(1), musica(0.8) + voz(0.8), musica(1.5)]))
-    assert a.volumen == ["baja 50", "baja"] and ml.modo == "orden" and pitidos and ml._sonido_bajado   # del provisional al de siempre; lo subirá la espera
+    assert a.volumen == ["baja 35", "baja"] and ml.modo == "orden" and pitidos and ml._sonido_bajado   # del provisional al de siempre; lo subirá la espera
 
 
-@pytest.mark.parametrize("valores, suena", [({"detector_voz": "silero"}, True), ({"detector_voz": "volumen"}, True),
+@pytest.mark.parametrize("valores, suena", [({"detector_voz": "silero", "bajar_al_oir_voz": "no"}, True),
+                                            ({"detector_voz": "volumen", "bajar_al_oir_voz": "no"}, True),
                                             ({"detector_voz": "silero", "bajar_al_oir_voz": "si"}, False),
                                             ({"detector_voz": "volumen", "bajar_al_oir_voz": "si"}, False)])
 def test_sin_el_ajuste_sin_silero_o_sin_nada_sonando_no_baja(tmp_path, valores, suena):
     ml, a, pitidos, dar = oyente(tmp_path, lambda x: "qué día hace hoy", suena=suena, **valores)
     dar(np.concatenate([musica(1), musica(1.5) + voz(1.5), musica(2)]))
     assert a.volumen == []
+
+
+def test_de_fabrica_baja_al_oir_una_voz_y_quien_lo_apago_lo_sigue_teniendo_apagado(tmp_path):
+    ml, a, pitidos, dar = oyente(tmp_path, lambda x: "qué día hace hoy")                 # sin nada puesto: lo de fábrica
+    dar(np.concatenate([musica(1), musica(1.5) + voz(1.5), musica(2)]))
+    assert a.volumen == ["baja 35", "sube"]
+    ml, a, pitidos, dar = oyente(tmp_path, lambda x: "qué día hace hoy", bajar_al_oir_voz="no", bajada_provisional="50")
+    dar(np.concatenate([musica(1), musica(1.5) + voz(1.5), musica(2)]))
+    assert a.volumen == [] and ml.cfg.numero("bajada_provisional") == 50
 
 
 # ---------------------------------------------------------------- la pista temprana

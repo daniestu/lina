@@ -215,7 +215,7 @@ def test_en_vivo_para_el_servicio_mide_y_lo_deja_como_estaba(cfg, entorno):
     assert r == 0 and s.activo and ["systemctl", "--user", "stop", "lina.service"] in s.ordenes
     aten.subir.assert_called_with(todos=True)                                       # el sonido vuelve siempre
     txt = next((entorno / "estado").glob("*en-vivo-antes.txt")).read_text()
-    assert "detector_voz = volumen" in txt and "bajar_al_oir_voz = no" in txt and "pista_temprana = no" in txt and "sin música" in txt
+    assert "detector_voz = volumen" in txt and "bajar_al_oir_voz = sí" in txt and "pista_temprana = no" in txt and "sin música" in txt
     assert "De un tirón" in txt and "En dos tiempos" in txt and "Frases trampa" in txt and "dudosa" in txt
     datos = json.loads(next((entorno / "estado").glob("*en-vivo-antes.json")).read_text())
     assert set(datos) == {"modo", "detector", "etiqueta", "contexto", "frases", "trampas", "mudas", "condicion", "ajustes"}
@@ -253,7 +253,7 @@ def test_en_vivo_usa_tus_ajustes_de_ahora(tmp_path, monkeypatch):
     monkeypatch.setattr(ML, "leer_nivel", lambda archivo=None: {"voz": 0.21, "ruido": 0.0076})
     a = PO.ajustes_en_uso(PO.config_de_medida(ML.Config(ruta=ruta)))
     assert {k: a[k] for k in ("detector_voz", "bajar_al_oir_voz", "pista_temprana", "bajada_provisional")} == {
-        "detector_voz": "silero", "bajar_al_oir_voz": "sí", "pista_temprana": "sí", "bajada_provisional": 50}
+        "detector_voz": "silero", "bajar_al_oir_voz": "sí", "pista_temprana": "sí", "bajada_provisional": 35}
     assert "0.084" in a["bajada_voz_minima"] and a["volumen_al_escuchar"] == 20
     monkeypatch.setattr(ML, "silero_disponible", lambda: (False, "x"))
     assert "no carga" in PO.ajustes_en_uso(PO.config_de_medida(ML.Config(ruta=ruta)))["detector_voz"]

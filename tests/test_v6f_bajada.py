@@ -94,8 +94,9 @@ def acciones(a):
 # ---------------------------------------------------------------- los ajustes
 def test_los_ajustes_de_la_bajada():
     esq = AJ.ESQUEMA["activacion"]
-    assert esq["bajar_al_oir_voz"][0] is False                                    # de fábrica, como hoy
-    assert esq["bajada_provisional"][0] == 50 and esq["bajada_provisional"][2] == (0, 100)
+    assert esq["bajar_al_oir_voz"][0] is True                                     # de fábrica desde el 2026-12-02 (provisional), medido en vivo
+    assert esq["bajada_provisional"][0] == 35 and esq["bajada_provisional"][2] == (0, 100)
+    assert ML.PREDETERMINADOS["bajar_al_oir_voz"] == "si" and ML.PREDETERMINADOS["bajada_provisional"] == "35"   # las dos tablas, iguales
     assert AJ.validar("activacion", "bajada_provisional", 20) == 20                # también el 20 % de siempre
     assert esq["bajada_voz_minima"][0] == 0.0
     for k in ("bajada_provisional", "bajada_voz_minima"):
@@ -107,7 +108,7 @@ def test_los_ajustes_de_la_bajada():
 def test_baja_con_cualquier_detector_de_frases(oyente, detector):
     ml, a, pitidos, dar = oyente(lambda x: "qué día hace hoy", detector_voz=detector)
     dar(np.concatenate([musica(1), musica(1.0) + voz(1.0), musica(3)]))
-    assert ml.detector == detector and acciones(a)[:1] == [("baja", 50)] and ("sube", None) in acciones(a)
+    assert ml.detector == detector and acciones(a)[:1] == [("baja", 35)] and ("sube", None) in acciones(a)
 
 
 @pytest.mark.parametrize("nivel", [20, 35, 50])
@@ -126,7 +127,7 @@ def test_no_baja_con_una_voz_lejana(oyente, monkeypatch):
     dar(np.concatenate([musica(1), musica(1.0) + voz(1.0, nivel=0.05), musica(2)]))    # RMS 0,035: más baja que la tuya
     assert a.volumen == []
     dar(np.concatenate([musica(1.0) + voz(1.0, nivel=0.2), musica(2)]))                 # RMS 0,14: cercana
-    assert acciones(a)[0] == ("baja", 50)
+    assert acciones(a)[0] == ("baja", 35)
 
 
 def test_la_voz_minima_se_puede_fijar(oyente):
@@ -303,3 +304,25 @@ def test_medir_en_vivo_guarda_lo_transcrito_solo_si_se_pide_y_solo_en_las_ventan
             assert json.dumps(datos)                                                   # se puede guardar tal cual
         else:
             assert "transcripcion" not in datos["frases"][0]
+
+
+# ---------------------------------------------------------------- de fábrica desde el 2026-12-02: lo que ya tengas puesto no cambia
+@pytest.mark.parametrize("texto, bajar, nivel", [
+    ("[activacion]\nbajar_al_oir_voz = false\nbajada_provisional = 50\n", "no", "50"),     # lo tenías puesto: se queda
+    ("[activacion]\nbajar_al_oir_voz = true\nbajada_provisional = 20\n", "si", "20"),
+    ("[activacion]\nnombre = \"lina\"\n", "si", "35"),                                      # un config.toml sin esas líneas: lo de fábrica
+])
+def test_tu_config_toml_manda_sobre_lo_de_fabrica(tmp_path, texto, bajar, nivel):
+    ruta = tmp_path / "config.toml"
+    ruta.write_text(texto)
+    cfg = ML.Config(ajustes=AJ.Ajustes(ruta, log=lambda m: None))
+    assert cfg.si("bajar_al_oir_voz") is (bajar == "si") and cfg.valores["bajada_provisional"] == nivel
+    assert ruta.read_text() == texto                                                       # leerlo no lo reescribe
+
+
+def test_quien_instala_desde_cero_recibe_la_bajada_al_35(tmp_path):
+    ruta, _ = AJ.migrar(carpeta=tmp_path, log=lambda m: None)
+    texto = ruta.read_text()
+    assert "\nbajar_al_oir_voz = true\n" in texto and "\nbajada_provisional = 35\n" in texto
+    cfg = ML.Config(ajustes=AJ.Ajustes(ruta, log=lambda m: None))
+    assert cfg.si("bajar_al_oir_voz") and cfg.numero("bajada_provisional") == 35
