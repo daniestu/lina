@@ -61,7 +61,7 @@ PREDETERMINADOS = {
     "indicador_juegos": "no",     # si: también se dibuja con un juego en primer plano (por defecto no, para no molestar jugando)
     "parecido": "0.78",           # lo parecido que tiene que sonar el nombre (0-1). Más bajo = acepta más variantes (y más falsos avisos)
     "detector_voz": "volumen",    # V6: cómo se cortan las frases: volumen (de siempre) o silero (detector de voz humana, en la CPU)
-    "bajar_al_oir_voz": "si",     # V6: si suena algo y se oye una voz, bajar el sonido enseguida (y subirlo si no era para Lina). Con cualquier detector_voz
+    "bajar_al_oir_voz": "no",     # V6: si suena algo y se oye una voz, bajar el sonido enseguida (y subirlo si no era para Lina). Con cualquier detector_voz
     "pista_temprana": "no",       # V6: si una frase dura más de 1,5 s, mirar antes si empieza con el nombre, para pitar sin esperar al final
     "bajada_provisional": "35",   # V6: al oír una voz, a qué % baja lo que suena hasta saber si era para Lina (al oír el nombre, al volumen_al_escuchar)
     "bajada_voz_minima": "0",     # V6: altura mínima de la voz para bajar (0 = el 40 % de la tuya, medida con  lina manos-libres nivel)

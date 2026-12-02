@@ -215,7 +215,7 @@ def test_en_vivo_para_el_servicio_mide_y_lo_deja_como_estaba(cfg, entorno):
     assert r == 0 and s.activo and ["systemctl", "--user", "stop", "lina.service"] in s.ordenes
     aten.subir.assert_called_with(todos=True)                                       # el sonido vuelve siempre
     txt = next((entorno / "estado").glob("*en-vivo-antes.txt")).read_text()
-    assert "detector_voz = volumen" in txt and "bajar_al_oir_voz = sí" in txt and "pista_temprana = no" in txt and "sin música" in txt
+    assert "detector_voz = volumen" in txt and "bajar_al_oir_voz = no" in txt and "pista_temprana = no" in txt and "sin música" in txt
     assert "De un tirón" in txt and "En dos tiempos" in txt and "Frases trampa" in txt and "dudosa" in txt
     datos = json.loads(next((entorno / "estado").glob("*en-vivo-antes.json")).read_text())
     assert set(datos) == {"modo", "detector", "etiqueta", "contexto", "frases", "trampas", "mudas", "condicion", "ajustes"}

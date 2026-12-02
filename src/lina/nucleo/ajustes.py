@@ -76,7 +76,7 @@ ESQUEMA: dict = {
         "detector_voz": ("volumen", "opcion", ("volumen", "silero"), N_("Cómo corta el manos libres tus frases: volumen (el de siempre) o silero (un "
                                                                         "detector de voz humana, en la CPU: con música o ruido de fondo, el trozo dura lo "
                                                                         "que dura tu frase). Compáralos con:  lina probar-voz oye --detector los-dos")),
-        "bajar_al_oir_voz": (True, "bool", None, N_("true: si suena algo y el manos libres oye una voz cercana, baja el sonido enseguida (a "
+        "bajar_al_oir_voz": (False, "bool", None, N_("true: si suena algo y el manos libres oye una voz cercana, baja el sonido enseguida (a "
                                                      "bajada_provisional) y lo vuelve a subir si no era para Lina; al oír el nombre, baja del todo. Va "
                                                      "con cualquier detector_voz.")),
         "bajada_provisional": (35, "int", (0, 100), N_("Con bajar_al_oir_voz: a qué porcentaje de su volumen baja lo que suena al oír una voz, hasta saber si "

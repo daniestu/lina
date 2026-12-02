@@ -94,9 +94,9 @@ def acciones(a):
 # ---------------------------------------------------------------- los ajustes
 def test_los_ajustes_de_la_bajada():
     esq = AJ.ESQUEMA["activacion"]
-    assert esq["bajar_al_oir_voz"][0] is True                                     # de fábrica desde el 2026-12-02 (provisional), medido en vivo
+    assert esq["bajar_al_oir_voz"][0] is False                                    # apagada de fábrica (corregido el 2026-12-02 tras el uso real)
     assert esq["bajada_provisional"][0] == 35 and esq["bajada_provisional"][2] == (0, 100)
-    assert ML.PREDETERMINADOS["bajar_al_oir_voz"] == "si" and ML.PREDETERMINADOS["bajada_provisional"] == "35"   # las dos tablas, iguales
+    assert ML.PREDETERMINADOS["bajar_al_oir_voz"] == "no" and ML.PREDETERMINADOS["bajada_provisional"] == "35"   # las dos tablas, iguales
     assert AJ.validar("activacion", "bajada_provisional", 20) == 20                # también el 20 % de siempre
     assert esq["bajada_voz_minima"][0] == 0.0
     for k in ("bajada_provisional", "bajada_voz_minima"):
@@ -306,11 +306,11 @@ def test_medir_en_vivo_guarda_lo_transcrito_solo_si_se_pide_y_solo_en_las_ventan
             assert "transcripcion" not in datos["frases"][0]
 
 
-# ---------------------------------------------------------------- de fábrica desde el 2026-12-02: lo que ya tengas puesto no cambia
+# ---------------------------------------------------------------- lo de fábrica (apagada, al 35 % si se enciende): lo que ya tengas puesto no cambia
 @pytest.mark.parametrize("texto, bajar, nivel", [
     ("[activacion]\nbajar_al_oir_voz = false\nbajada_provisional = 50\n", "no", "50"),     # lo tenías puesto: se queda
     ("[activacion]\nbajar_al_oir_voz = true\nbajada_provisional = 20\n", "si", "20"),
-    ("[activacion]\nnombre = \"lina\"\n", "si", "35"),                                      # un config.toml sin esas líneas: lo de fábrica
+    ("[activacion]\nnombre = \"lina\"\n", "no", "35"),                                      # un config.toml sin esas líneas: lo de fábrica
 ])
 def test_tu_config_toml_manda_sobre_lo_de_fabrica(tmp_path, texto, bajar, nivel):
     ruta = tmp_path / "config.toml"
@@ -320,9 +320,9 @@ def test_tu_config_toml_manda_sobre_lo_de_fabrica(tmp_path, texto, bajar, nivel)
     assert ruta.read_text() == texto                                                       # leerlo no lo reescribe
 
 
-def test_quien_instala_desde_cero_recibe_la_bajada_al_35(tmp_path):
+def test_quien_instala_desde_cero_tiene_la_bajada_apagada_y_al_35_si_la_enciende(tmp_path):
     ruta, _ = AJ.migrar(carpeta=tmp_path, log=lambda m: None)
     texto = ruta.read_text()
-    assert "\nbajar_al_oir_voz = true\n" in texto and "\nbajada_provisional = 35\n" in texto
+    assert "\nbajar_al_oir_voz = false\n" in texto and "\nbajada_provisional = 35\n" in texto
     cfg = ML.Config(ajustes=AJ.Ajustes(ruta, log=lambda m: None))
-    assert cfg.si("bajar_al_oir_voz") and cfg.numero("bajada_provisional") == 35
+    assert not cfg.si("bajar_al_oir_voz") and cfg.numero("bajada_provisional") == 35

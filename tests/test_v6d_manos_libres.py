@@ -96,7 +96,7 @@ def oyente(tmp_path, transcribir, suena=True, **valores):
 def test_los_tres_ajustes_y_sus_valores_de_fabrica():
     esq = AJ.ESQUEMA["activacion"]
     assert esq["detector_voz"][0] == "volumen" and esq["detector_voz"][2] == ("volumen", "silero")
-    assert esq["bajar_al_oir_voz"][0] is True and esq["pista_temprana"][0] is False       # la bajada, de fábrica desde el 2026-12-02 (provisional)
+    assert esq["bajar_al_oir_voz"][0] is False and esq["pista_temprana"][0] is False      # apagada: en una conversación seguida baja cada vez que alguien habla
     for k in ("detector_voz", "bajar_al_oir_voz", "pista_temprana"):
         assert AJ.PLANAS[k] == ("activacion", k) and k in ML.PREDETERMINADOS
     with pytest.raises(ValueError):
@@ -175,13 +175,13 @@ def test_sin_el_ajuste_sin_silero_o_sin_nada_sonando_no_baja(tmp_path, valores, 
     assert a.volumen == []
 
 
-def test_de_fabrica_baja_al_oir_una_voz_y_quien_lo_apago_lo_sigue_teniendo_apagado(tmp_path):
+def test_de_fabrica_no_baja_al_oir_una_voz_y_quien_lo_encendio_lo_sigue_teniendo(tmp_path):
     ml, a, pitidos, dar = oyente(tmp_path, lambda x: "qué día hace hoy")                 # sin nada puesto: lo de fábrica
     dar(np.concatenate([musica(1), musica(1.5) + voz(1.5), musica(2)]))
-    assert a.volumen == ["baja 35", "sube"]
-    ml, a, pitidos, dar = oyente(tmp_path, lambda x: "qué día hace hoy", bajar_al_oir_voz="no", bajada_provisional="50")
+    assert a.volumen == []                                                               # una conversación con la tele puesta no baja nada
+    ml, a, pitidos, dar = oyente(tmp_path, lambda x: "qué día hace hoy", bajar_al_oir_voz="si")
     dar(np.concatenate([musica(1), musica(1.5) + voz(1.5), musica(2)]))
-    assert a.volumen == [] and ml.cfg.numero("bajada_provisional") == 50
+    assert a.volumen == ["baja 35", "sube"]                                              # encendida, al 35 % de fábrica
 
 
 # ---------------------------------------------------------------- la pista temprana
