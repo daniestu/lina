@@ -489,7 +489,7 @@ def escuchar_mandos(al_pulsar, mantener=None):
 
 
 from lina.nucleo.ia import (  # noqa: F401
-    BucleDeHerramienta, Cancelado, NecesitaReglasCompletas, REGLAS_COMPLETAS, motivo_llamada, recoger_llamadas, empezar_cuenta_de_llamadas, llamadas_de_la_peticion, DECISIONES_CONFIRMACION, DECISIONES_CUMPLIMIENTO, DECISIONES_INTERRUPCION, ESQUEMA_CONFIRMACION,
+    BucleDeHerramienta, Cancelado, NecesitaReglasCompletas, REGLAS_COMPLETAS, motivo_llamada, recoger_llamadas, recoger_ultima_respuesta, empezar_cuenta_de_llamadas, llamadas_de_la_peticion, DECISIONES_CONFIRMACION, DECISIONES_CUMPLIMIENTO, DECISIONES_INTERRUPCION, ESQUEMA_CONFIRMACION,
     ESQUEMA_CUMPLIMIENTO, ESQUEMA_INTERRUPCION, HERRAMIENTA_BUSCAR, PROMPT_CONFIRMACION, PROMPT_CUMPLIMIENTO, PROMPT_INTERRUPCION,
     PROMPT_RESUMEN_WEB, _INCAPAZ_DEBIL, _INCAPAZ_FUERTE, _PROMESA, _abortar, _comprobar_cancelacion, _dormir, _espera_de_cuota,
     ver_imagen, _gasto_tarea, _id_pausa, _mini_consulta_ia, _mini_consulta_json, comprobar_tema, _pausa_modelo, _post_cancelable, _resumir_trozo, buscar_reserva, buscar_tavily, declaraciones_de_busqueda, hay_busqueda_tavily, hay_reserva, modo_busqueda, reserva_sin_clave,
@@ -1148,6 +1148,7 @@ class Asistente(TareaActual, MixinOrganizacion, MixinPantalla, MixinAjustes, Mix
         self.ejecutor.origen = origen                                    # para retomarla con el mismo si pasa a segundo plano
         crono = crono or TIE.Cronometro()
         recoger_llamadas()                                          # cuenta de cero las llamadas a la IA de esta petición (se apuntan en `lina tiempos`)
+        recoger_ultima_respuesta()                                  # V5a: y la última que trae el texto de la respuesta
         if not profundidad:
             empezar_cuenta_de_llamadas()                            # A8: y su tope, si solo busca y abre webs
             self.t_peticion, self.contenido_pedido, self.de_paso_resueltos = time.time(), None, []
@@ -1304,6 +1305,7 @@ class Asistente(TareaActual, MixinOrganizacion, MixinPantalla, MixinAjustes, Mix
         finally:
             self.crono = None
             crono.llamadas = recoger_llamadas()
+            crono.ultima = recoger_ultima_respuesta()
         crono.sumar("ia", crono.reloj() - t_ia - crono.fases.get("herramientas", 0.0))
         if aviso_voz:
             aviso_voz.join()

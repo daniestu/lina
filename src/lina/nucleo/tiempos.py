@@ -66,6 +66,11 @@ MAX_SIN_VEREDICTO = 8
 # La regla cuenta desde aquí: antes, una pasada del banco que disparase una fuente se apuntaba como uso real, y llamadas_ia.jsonl, que lo
 # desmentiría, ya no llega tan atrás. Desde este día cada comprobación real cuadra con su llamada fuera de las medidas (auditoría del 2026-11-18).
 INICIO_REGLA_FUENTES = "2026-11-13"
+# V5a: la puerta de V5, escrita antes de medir (fila V5 del plan): en «a fondo», la mediana de lo que se ganaría hablando por frases (el tiempo de la
+# última llamada, la que escribe la respuesta, menos el de una corta) tiene que ser de al menos 1 s. «Corta»: menos de 80 tokens de salida.
+V5_CORTA_TOKENS = 80
+V5_PUERTA_SEG = 1.0
+V5_DIAS_MEDIDA = 7
 UMBRAL_PRINCIPIO_TOKENS = 6000
 UMBRAL_DIFERENCIA_SEG = 0.5
 UMBRAL_PARTE_ENTRADA = 0.70
@@ -79,6 +84,7 @@ class Cronometro:
         self.fases = {}
         self.herramientas = 0
         self.llamadas = []                      # [(segundos, resultado)] de cada llamada a la IA de esta petición
+        self.ultima = None                      # V5a: (segundos, tokens de salida) de la llamada que trajo el texto de la respuesta
         self.inicio = reloj()
 
     def sumar(self, fase, segundos):
@@ -106,7 +112,22 @@ class Cronometro:
             reg["via"] = via
         if self.llamadas:
             reg["llamadas"] = [[round(float(s), 3), str(r)[:12]] for s, r in self.llamadas[:30]]
+        ultima = numeros_de_ultima(self.ultima)
+        if ultima:
+            reg["ultima"] = ultima
         return reg
+
+
+def numeros_de_ultima(ultima):
+    """V5a: [segundos, tokens de salida] de la última llamada de la respuesta, solo si son números (los tokens pueden faltar: None). Si no, None."""
+    try:
+        seg, sal = ultima
+    except (TypeError, ValueError):
+        return None
+    if not isinstance(seg, (int, float)) or isinstance(seg, bool) or seg < 0:
+        return None
+    sal = int(sal) if isinstance(sal, (int, float)) and not isinstance(sal, bool) and sal >= 0 else None
+    return [round(float(seg), 3), sal]
 
 
 def _s(x):
@@ -619,7 +640,50 @@ def _linea_de_medidas(salida):
         pass
 
 
-def principal_ia(argv, salida=print, archivo=None, hoy=None, precio=None):
+def resumir_v5a(registros):
+    """V5a: de las peticiones a fondo con su última llamada apuntada, la mediana de esa llamada (todas, las largas y las cortas) y lo que se ganaría
+    hablando por frases: por petición, su última llamada menos la mediana de las cortas (nunca menos de 0); la puerta mira la mediana de eso."""
+    filas = []
+    for r in registros:
+        u = numeros_de_ultima(r.get("ultima")) if r.get("modo") == "profundo" else None
+        if u:
+            filas.append((u[0], u[1], float(r.get("t") or 0)))
+    cortas = [s for s, sal, _ in filas if sal is not None and sal < V5_CORTA_TOKENS]
+    largas = [s for s, sal, _ in filas if sal is not None and sal >= V5_CORTA_TOKENS]
+    ref = _mediana(cortas)
+    ganancia = _mediana([max(0.0, s - ref) for s, _, _ in filas]) if ref is not None and filas else None
+    dias = (max(t for _, _, t in filas) - min(t for _, _, t in filas)) / 86400 if filas else 0.0
+    if ganancia is None:
+        decide = "faltan_datos"
+    else:
+        decide = "pasa" if ganancia >= V5_PUERTA_SEG else "no_pasa"
+    return {"n": len(filas), "mediana": _mediana([s for s, _, _ in filas]), "largas": len(largas), "mediana_larga": _mediana(largas),
+            "cortas": len(cortas), "referencia": ref, "ganancia": ganancia, "dias": dias, "decide": decide}
+
+
+DECISIONES_V5 = {"pasa": N_("pasa: se puede seguir con V5b, hablar por frases."),
+                 "no_pasa": N_("no pasa: V5 se descarta con este dato."),
+                 "faltan_datos": N_("aún no se puede leer (falta alguna respuesta corta a fondo).")}
+
+
+def informe_v5a(salida, archivo=None, dias=DIAS_IA, ahora=None):
+    """V5a en  lina tiempos ia: la última llamada de las peticiones a fondo y la puerta de V5. Solo números, de tiempos.jsonl."""
+    v = resumir_v5a(leer(archivo or ARCHIVO, dias=dias, ahora=ahora))
+    if not v["n"]:
+        salida(T("Respuesta por frases (V5a): aún no hay peticiones a fondo con su última llamada apuntada."))
+        return v
+    salida(T("Respuesta por frases (V5a): {n} peticiones a fondo en {d} días", n=v["n"], d=f"{v['dias']:.1f}".replace(".", ",")))
+    salida("  " + T("la llamada que escribe la respuesta: mediana {m} · largas (≥{t} tokens) {n}, mediana {s}", m=_seg(v["mediana"]),
+                    t=V5_CORTA_TOKENS, n=v["largas"], s=_seg(v["mediana_larga"])))
+    salida("  " + T("cortas {c}, mediana {r} · lo que se ganaría hablando por frases: mediana {g}", c=v["cortas"], r=_seg(v["referencia"]),
+                    g=_seg(v["ganancia"])))
+    salida("  → " + T("Puerta de V5 (al menos 1 s): ") + T(DECISIONES_V5[v["decide"]]))
+    if v["dias"] < V5_DIAS_MEDIDA:
+        salida("    " + T("Con menos de {d} días de datos es provisional: la medida es de una semana.", d=V5_DIAS_MEDIDA))
+    return v
+
+
+def principal_ia(argv, salida=print, archivo=None, hoy=None, precio=None, archivo_tiempos=None, ahora=None):
     dias = DIAS_IA
     if argv:
         try:
@@ -645,6 +709,7 @@ def principal_ia(argv, salida=print, archivo=None, hoy=None, precio=None):
     informe_comprobaciones(salida, archivo.with_name(ARCHIVO_COMPROBACIONES.name), apuntando)      # junto al de llamadas
     if not modelos:
         salida(T("Todavía no hay llamadas a la IA apuntadas en los últimos {d} días.", d=dias))
+        informe_v5a(salida, archivo_tiempos or archivo.with_name(ARCHIVO.name), dias, ahora)
         _linea_de_medidas(salida)
         return 0
     salida(T("Llamadas a la IA, últimos {d} días (solo las que respondieron):", d=dias))
@@ -673,6 +738,7 @@ def principal_ia(argv, salida=print, archivo=None, hoy=None, precio=None):
             salida("    → " + T("Tamaño: ") + T(DECISIONES[m["decide_tamano"]]))
         else:
             salida("    → " + T("Tamaño: hacen falta al menos {n} llamadas para decidir.", n=MIN_LLAMADAS_TAMANO))
+    informe_v5a(salida, archivo_tiempos or archivo.with_name(ARCHIVO.name), dias, ahora)
     salida(T("Se guardan solo números, el modelo y una huella del principio en {archivo}; lo borras con:  lina olvidar tiempos", archivo=archivo))
     _linea_de_medidas(salida)
     return 0

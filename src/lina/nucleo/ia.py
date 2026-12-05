@@ -509,6 +509,8 @@ _llamadas: list[tuple[float, str]] = []                       # (segundos, resul
 _cerrojo_llamadas = threading.Lock()
 MAX_LLAMADAS_ANOTADAS = 30
 _cuenta_peticion = [0]                                       # A8: todas las llamadas a la IA de la petición en curso (para su tope), sin límite de anotación
+_ultima_respuesta: list = [None]                             # V5a: (segundos, tokens de salida) de la última llamada que trajo el texto de la respuesta
+MOTIVOS_RESPUESTA = ("normal", "a_fondo", "hechos", "reintento")   # V5a: las llamadas que escriben la respuesta (no el revisor, ni resúmenes, ni consultas)
 
 
 def _turno_medido(proveedor, clave, modelo, *args, **kwargs):
@@ -521,8 +523,21 @@ def _turno_medido(proveedor, clave, modelo, *args, **kwargs):
         _cuenta_peticion[0] += 1
         if len(_llamadas) < MAX_LLAMADAS_ANOTADAS:
             _llamadas.append((round(segundos, 3), resultado))
+        if es_texto_de_respuesta(r, _motivo_fijo[0] or _motivo_actual.get()):
+            _ultima_respuesta[0] = (round(segundos, 3), _tokens_de_salida(r))
     _apuntar_llamada(clave, modelo, args, kwargs, r, segundos, resultado)
     return r
+
+
+def es_texto_de_respuesta(r, motivo):
+    """V5a: ¿esta llamada trajo el texto de la respuesta? Respondió, con texto y sin pedir herramientas, y es de las que escriben la respuesta (no el
+    revisor, un resumen o una mini-consulta). Es la que V5b dejaría hablar por frases."""
+    return (isinstance(r, PROV.Respuesta) and bool(str(r.texto or "").strip()) and not r.llamadas and motivo in MOTIVOS_RESPUESTA)
+
+
+def _tokens_de_salida(r):
+    sal = (getattr(r, "uso", None) or {}).get("candidatesTokenCount")
+    return int(sal) if isinstance(sal, (int, float)) and not isinstance(sal, bool) else None
 
 
 _motivo_actual: contextvars.ContextVar = contextvars.ContextVar("motivo_llamada", default="normal")
@@ -631,6 +646,13 @@ def recoger_llamadas():
     with _cerrojo_llamadas:
         hechas, _llamadas[:] = list(_llamadas), []
     return hechas
+
+
+def recoger_ultima_respuesta():
+    """V5a: (segundos, tokens de salida) de la última llamada que trajo el texto de la respuesta desde la última vez, o None; la deja a cero."""
+    with _cerrojo_llamadas:
+        ultima, _ultima_respuesta[0] = _ultima_respuesta[0], None
+    return ultima
 
 
 def _pedir_corto(proveedor, clave, modelo, sistema, mensajes, etiqueta, *, intentos, degradar=(), timeout, pausar_en_red=True, **ajustes):
