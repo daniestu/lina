@@ -119,15 +119,20 @@ class Cronometro:
 
 
 def numeros_de_ultima(ultima):
-    """V5a: [segundos, tokens de salida] de la última llamada de la respuesta, solo si son números (los tokens pueden faltar: None). Si no, None."""
+    """V5a: [segundos, tokens de salida, a fondo (1/0)] de la llamada que escribió la respuesta, solo si son números (los tokens pueden faltar: None).
+    Los registros de antes del 2026-12-08 tienen solo los dos primeros (sin el modo de la llamada): se devuelven así y la puerta no los cuenta."""
     try:
-        seg, sal = ultima
+        seg, sal, *resto = ultima
     except (TypeError, ValueError):
         return None
-    if not isinstance(seg, (int, float)) or isinstance(seg, bool) or seg < 0:
+    if len(resto) > 1 or not isinstance(seg, (int, float)) or isinstance(seg, bool) or seg < 0:
         return None
     sal = int(sal) if isinstance(sal, (int, float)) and not isinstance(sal, bool) and sal >= 0 else None
-    return [round(float(seg), 3), sal]
+    if not resto:
+        return [round(float(seg), 3), sal]
+    if resto[0] not in (0, 1) or not isinstance(resto[0], (int, bool)):
+        return None
+    return [round(float(seg), 3), sal, int(resto[0])]
 
 
 def _s(x):
@@ -641,13 +646,16 @@ def _linea_de_medidas(salida):
 
 
 def resumir_v5a(registros):
-    """V5a: de las peticiones a fondo con su última llamada apuntada, la mediana de esa llamada (todas, las largas y las cortas) y lo que se ganaría
-    hablando por frases: por petición, su última llamada menos la mediana de las cortas (nunca menos de 0); la puerta mira la mediana de eso."""
-    filas = []
+    """V5a: de las peticiones cuya respuesta escribió una llamada a fondo (empezaran a fondo o pasaran a fondo a mitad), la mediana de esa llamada
+    (todas, las largas y las cortas) y lo que se ganaría hablando por frases: por petición, su última llamada menos la mediana de las cortas (nunca
+    menos de 0); la puerta mira la mediana de eso. Las respondidas en rápido se cuentan aparte, solo para ver. Solo cuentan los registros con el modo
+    de la llamada (desde el 2026-12-08): los de antes miraban cómo empezaba la petición y dejaban fuera lo que pasaba a fondo a mitad."""
+    filas, rapidas = [], []
     for r in registros:
-        u = numeros_de_ultima(r.get("ultima")) if r.get("modo") == "profundo" else None
-        if u:
-            filas.append((u[0], u[1], float(r.get("t") or 0)))
+        u = numeros_de_ultima(r.get("ultima"))
+        if not u or len(u) < 3:
+            continue
+        (filas if u[2] else rapidas).append((u[0], u[1], float(r.get("t") or 0)))
     cortas = [s for s, sal, _ in filas if sal is not None and sal < V5_CORTA_TOKENS]
     largas = [s for s, sal, _ in filas if sal is not None and sal >= V5_CORTA_TOKENS]
     ref = _mediana(cortas)
@@ -658,7 +666,9 @@ def resumir_v5a(registros):
     else:
         decide = "pasa" if ganancia >= V5_PUERTA_SEG else "no_pasa"
     return {"n": len(filas), "mediana": _mediana([s for s, _, _ in filas]), "largas": len(largas), "mediana_larga": _mediana(largas),
-            "cortas": len(cortas), "referencia": ref, "ganancia": ganancia, "dias": dias, "decide": decide}
+            "cortas": len(cortas), "referencia": ref, "ganancia": ganancia, "dias": dias, "decide": decide,
+            "rapidas": len(rapidas), "mediana_rapida": _mediana([s for s, _, _ in rapidas]),
+            "rapidas_largas": sum(1 for _, sal, _ in rapidas if sal is not None and sal >= V5_CORTA_TOKENS)}
 
 
 DECISIONES_V5 = {"pasa": N_("pasa: se puede seguir con V5b, hablar por frases."),
@@ -671,6 +681,7 @@ def informe_v5a(salida, archivo=None, dias=DIAS_IA, ahora=None):
     v = resumir_v5a(leer(archivo or ARCHIVO, dias=dias, ahora=ahora))
     if not v["n"]:
         salida(T("Respuesta por frases (V5a): aún no hay peticiones a fondo con su última llamada apuntada."))
+        _linea_rapidas_v5a(v, salida)
         return v
     salida(T("Respuesta por frases (V5a): {n} peticiones a fondo en {d} días", n=v["n"], d=f"{v['dias']:.1f}".replace(".", ",")))
     salida("  " + T("la llamada que escribe la respuesta: mediana {m} · largas (≥{t} tokens) {n}, mediana {s}", m=_seg(v["mediana"]),
@@ -680,7 +691,14 @@ def informe_v5a(salida, archivo=None, dias=DIAS_IA, ahora=None):
     salida("  → " + T("Puerta de V5 (al menos 1 s): ") + T(DECISIONES_V5[v["decide"]]))
     if v["dias"] < V5_DIAS_MEDIDA:
         salida("    " + T("Con menos de {d} días de datos es provisional: la medida es de una semana.", d=V5_DIAS_MEDIDA))
+    _linea_rapidas_v5a(v, salida)
     return v
+
+
+def _linea_rapidas_v5a(v, salida):
+    if v["rapidas"]:
+        salida("  " + T("aparte, respondidas en rápido: {n}, mediana {m}, largas {l} (no cuentan para la puerta)", n=v["rapidas"],
+                        m=_seg(v["mediana_rapida"]), l=v["rapidas_largas"]))
 
 
 def principal_ia(argv, salida=print, archivo=None, hoy=None, precio=None, archivo_tiempos=None, ahora=None):

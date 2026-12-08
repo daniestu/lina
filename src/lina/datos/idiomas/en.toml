@@ -920,6 +920,7 @@
 "la llamada que escribe la respuesta: mediana {m} · largas (≥{t} tokens) {n}, mediana {s}" = "the call that writes the answer: median {m} · long (≥{t} tokens) {n}, median {s}"
 "cortas {c}, mediana {r} · lo que se ganaría hablando por frases: mediana {g}" = "short {c}, median {r} · what speaking by sentences would save: median {g}"
 "Puerta de V5 (al menos 1 s): " = "V5 gate (at least 1 s): "
+"aparte, respondidas en rápido: {n}, mediana {m}, largas {l} (no cuentan para la puerta)" = "separately, answered in fast mode: {n}, median {m}, long {l} (not counted for the gate)"
 "Con menos de {d} días de datos es provisional: la medida es de una semana." = "With less than {d} days of data it is provisional: the measurement is one week."
 "Bajadas del sonido en falso (manos libres, la voz no era para Lina): {n} en {d} días   duraron {ms} (mediana)" = "False sound lowerings (hands-free, the voice was not for Lina): {n} over {d} days   lasted {ms} (median)"
 "el día con más: {dia}, {n}   ·   veces que la pausa llegó al tope (conversación larga): {t}" = "busiest day: {dia}, {n}   ·   times the pause reached its cap (long conversation): {t}"

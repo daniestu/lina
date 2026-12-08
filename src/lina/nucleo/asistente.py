@@ -494,7 +494,7 @@ from lina.nucleo.ia import (  # noqa: F401
     PROMPT_RESUMEN_WEB, _INCAPAZ_DEBIL, _INCAPAZ_FUERTE, _PROMESA, _abortar, _comprobar_cancelacion, _dormir, _espera_de_cuota,
     ver_imagen, _gasto_tarea, _id_pausa, _mini_consulta_ia, _mini_consulta_json, comprobar_tema, _pausa_modelo, _post_cancelable, _resumir_trozo, buscar_reserva, buscar_tavily, declaraciones_de_busqueda, hay_busqueda_tavily, hay_reserva, modo_busqueda, reserva_sin_clave,
     clasificar_confirmacion_ia, clasificar_interrupcion_ia, pide_buscar_ia, fracaso_en_respuesta, modelo_local_cargado, nivel_razonamiento,
-    parece_promesa, preguntar_gemini, preguntar_ia, preguntar_local, puede_usar_local, resumen_error_gemini, verificar_cumplimiento,
+    parece_promesa, preguntar_gemini, preguntar_ia, grupo_llamada, preguntar_local, puede_usar_local, resumen_error_gemini, verificar_cumplimiento,
     cabe_modelo_local, dominio_valido, empezar_peticion, en_medida, fallos_de_la_peticion, horas_hasta_renovar_cupo,
 )
 
@@ -2872,7 +2872,8 @@ class Asistente(TareaActual, MixinOrganizacion, MixinPantalla, MixinAjustes, Mix
             # Si hay otra clave a la que recurrir, no se espera 20 s a la primera: lo normal es 1-3 s, y si no responde en 8 se prueba con la otra
             extra = {"timeout": TIMEOUT_PRIMERA_CLAVE} if hay_otra and modo_claves == "rapido" and "timeout" not in kwargs else {}
             extra["hay_otra_clave"] = hay_otra                    # A8b: ante un 429 de la gratuita, no se espera si se puede pasar a la de pago
-            r = preguntar_ia(proveedor, clave, modelo, *args, **kwargs, **extra)  # type: ignore[misc]  # reenvía *args y **kwargs tal cual: mypy no sabe que no se pisan
+            with grupo_llamada(modo_claves):                       # V5a: el modo de verdad de esta llamada (a fondo o rápido)
+                r = preguntar_ia(proveedor, clave, modelo, *args, **kwargs, **extra)  # type: ignore[misc]  # reenvía *args y **kwargs tal cual: mypy no sabe que no se pisan
             if r:
                 return r
             if i + 1 < len(claves):

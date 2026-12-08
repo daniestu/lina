@@ -45,8 +45,8 @@ def test_cuenta_la_ultima_que_trae_texto_sin_herramientas():
         assert IA.recoger_ultima_respuesta() is None                        # pidió una herramienta: aún no es la respuesta
         IA._turno_medido(Proveedor(_respuesta("Primera versión.", sal=30)), "c", "m", SISTEMA, MENSAJES)
         IA._turno_medido(Proveedor(_respuesta("La respuesta larga de verdad.", sal=150)), "c", "m", SISTEMA, MENSAJES)
-    seg, sal = IA.recoger_ultima_respuesta()
-    assert sal == 150 and seg >= 0
+    seg, sal, fondo = IA.recoger_ultima_respuesta()
+    assert sal == 150 and seg >= 0 and fondo == 0                          # sin grupo de modelos: no consta como a fondo
     assert IA.recoger_ultima_respuesta() is None                            # recogerla la deja a cero
 
 
@@ -72,17 +72,46 @@ def test_sin_tokens_de_salida_guarda_solo_los_segundos():
     assert IA.recoger_ultima_respuesta()[1] is None
 
 
-# ---------------------------------------------------------------- lo que se guarda en tiempos.jsonl: solo dos números
-def test_el_registro_lleva_solo_segundos_y_tokens():
+# ---------------------------------------------------------------- el modo de verdad de la llamada (2026-12-08)
+@pytest.mark.parametrize("grupo, fondo", [("profundo", 1), ("rapido", 0)])
+def test_la_llamada_dice_si_fue_a_fondo_por_el_grupo_con_que_se_hizo(grupo, fondo):
+    with IA.motivo_llamada("normal"), IA.grupo_llamada(grupo):
+        IA._turno_medido(Proveedor(_respuesta("La respuesta.", sal=200)), "c", "m", SISTEMA, MENSAJES)
+    assert IA.recoger_ultima_respuesta()[2] == fondo
+
+
+def test_una_peticion_que_pasa_a_fondo_a_mitad_cuenta_como_a_fondo():
+    """Empezó rápida: la primera respuesta es la promesa («lo pienso bien»); la IA pidió pensarlo a fondo (o el código reintentó a fondo) y la
+    respuesta de verdad la escribe una llamada del grupo «profundo»: esa es la que cuenta."""
+    with IA.motivo_llamada("normal"), IA.grupo_llamada("rapido"):
+        IA._turno_medido(Proveedor(_respuesta("Vale, lo pienso bien.", sal=8)), "c", "rapido-m", SISTEMA, MENSAJES)
+    with IA.motivo_llamada("reintento"), IA.grupo_llamada("profundo"):
+        IA._turno_medido(Proveedor(_respuesta("Tres opciones, con sus pasos…", sal=320)), "c", "fondo-m", SISTEMA, MENSAJES)
+    seg, sal, fondo = IA.recoger_ultima_respuesta()
+    assert (sal, fondo) == (320, 1)
+
+
+def test_el_asistente_pone_el_grupo_en_cada_llamada_que_responde():
+    import inspect
+    from lina.nucleo import asistente as A
+    gemini = inspect.getsource(A.Asistente._gemini)
+    assert "with grupo_llamada(modo_claves):" in gemini and gemini.index("grupo_llamada") < gemini.index("preguntar_ia(")
+    insistir = inspect.getsource(A.Asistente)
+    assert 'grupo = "rapido" if rapido else "profundo"' in insistir and "r = self._gemini(grupo, m," in insistir   # el reintento a fondo, por _gemini
+
+
+# ---------------------------------------------------------------- lo que se guarda en tiempos.jsonl: solo números
+def test_el_registro_lleva_solo_segundos_tokens_y_si_fue_a_fondo():
     c = TIE.Cronometro(lambda: 0.0)
-    c.ultima = (2.34567, 140)
-    reg = c.registro("gemini-3.8-flash", "profundo")
-    assert reg["ultima"] == [2.346, 140]
+    c.ultima = (2.34567, 140, 1)
+    reg = c.registro("gemini-3.8-flash", "rapido")
+    assert reg["ultima"] == [2.346, 140, 1] and reg["modo"] == "rapido"           # empezó rápida y la respondió una llamada a fondo
     assert "ultima" not in TIE.Cronometro(lambda: 0.0).registro("g", "rapido")    # sin ella, como siempre
-    for malo in (("dos", 3), (1.0,), "texto", (-1.0, 3), (True, 3)):
+    for malo in (("dos", 3), (1.0,), "texto", (-1.0, 3), (True, 3), (1.0, 3, "profundo"), (1.0, 3, 2), (1.0, 3, 1, 0)):
         assert TIE.numeros_de_ultima(malo) is None
-    assert TIE.numeros_de_ultima((1.5, "muchos")) == [1.5, None]
-    assert all(isinstance(x, (int, float, type(None))) for x in TIE.numeros_de_ultima((1.5, 80)))
+    assert TIE.numeros_de_ultima((1.5, "muchos", 0)) == [1.5, None, 0]
+    assert TIE.numeros_de_ultima((1.5, 80)) == [1.5, 80]                         # los de antes: se leen, pero la puerta no los cuenta
+    assert all(isinstance(x, (int, float, type(None))) for x in TIE.numeros_de_ultima((1.5, 80, 1)))
 
 
 def test_el_asistente_la_recoge_con_las_llamadas_de_cada_peticion():
@@ -94,9 +123,9 @@ def test_el_asistente_la_recoge_con_las_llamadas_de_cada_peticion():
 
 
 # ---------------------------------------------------------------- la puerta, en  lina tiempos ia
-def _reg(dias_atras, seg, sal, modo="profundo"):
+def _reg(dias_atras, seg, sal, fondo=1, modo="rapido"):
     return {"t": int(AHORA - dias_atras * 86400), "ruta": "gemini-3.8-flash", "modo": modo, "herramientas": 0, "fases": {"ia": seg},
-            "hasta_oirte": seg, "ultima": [seg, sal]}
+            "hasta_oirte": seg, "ultima": [seg, sal, fondo]}
 
 
 def _escribir(tmp_path, regs):
@@ -108,15 +137,22 @@ def _escribir(tmp_path, regs):
 @pytest.mark.parametrize("largas, decide", [(5.0, "pasa"), (3.4, "no_pasa")])
 def test_la_puerta_mira_la_mediana_de_lo_que_se_ganaria(largas, decide):
     regs = [_reg(d, 3.0, 40) for d in range(1, 5)] + [_reg(d, largas, 200) for d in range(1, 8)]
-    regs += [_reg(1, 30.0, 900, modo="rapido")]                               # lo rápido no cuenta
+    regs += [_reg(1, 30.0, 900, fondo=0, modo="profundo")]                    # empezó a fondo, pero la respondió el rápido: va aparte
     v = TIE.resumir_v5a(regs)
     assert v["n"] == 11 and v["cortas"] == 4 and v["largas"] == 7 and v["referencia"] == 3.0 and v["decide"] == decide
+    assert v["rapidas"] == 1 and v["rapidas_largas"] == 1
     assert v["ganancia"] == pytest.approx(largas - 3.0)
 
 
 def test_sin_respuestas_cortas_no_decide():
     v = TIE.resumir_v5a([_reg(1, 6.0, 300), _reg(2, 5.0, 200), {"t": 0, "modo": "profundo", "fases": {}}])
     assert v["n"] == 2 and v["decide"] == "faltan_datos" and v["ganancia"] is None
+
+
+def test_los_registros_de_antes_no_cuentan_y_la_semana_empieza_de_nuevo():
+    antiguos = [{"t": int(AHORA - d * 86400), "modo": "profundo", "fases": {}, "ultima": [9.0, 300]} for d in range(10, 20)]
+    v = TIE.resumir_v5a(antiguos + [_reg(1, 3.0, 40), _reg(2, 6.0, 200)])
+    assert v["n"] == 2 and v["rapidas"] == 0 and v["dias"] == pytest.approx(1.0)       # ni sus peticiones ni sus días
 
 
 def test_una_corta_mas_rapida_que_la_referencia_no_resta():
@@ -133,7 +169,7 @@ def test_lina_tiempos_ia_da_la_puerta(tmp_path):
     assert "Respuesta por frases (V5a): 19 peticiones a fondo en 7,0 días" in texto
     assert "largas (≥80 tokens) 11, mediana 5,0 s" in texto and "cortas 8, mediana 3,0 s" in texto
     assert "lo que se ganaría hablando por frases: mediana 2,0 s" in texto
-    assert "Puerta de V5 (al menos 1 s): pasa" in texto and "provisional" not in texto
+    assert "Puerta de V5 (al menos 1 s): pasa" in texto and "provisional" not in texto and "respondidas en rápido" not in texto
     for linea in salida:
         if "V5" in linea or linea.startswith("  "):
             assert len(linea) <= 100, linea
@@ -144,6 +180,11 @@ def test_con_menos_de_una_semana_lo_dice_y_sin_datos_tambien(tmp_path):
     TIE.principal_ia([], salida.append, archivo=tmp_path / "llamadas_ia.jsonl", archivo_tiempos=_escribir(tmp_path, [_reg(1, 3.0, 40), _reg(2, 5.0, 200)]),
                      ahora=AHORA)
     assert any("es provisional: la medida es de una semana" in s for s in salida)
+    salida = []
+    TIE.principal_ia([], salida.append, archivo=tmp_path / "llamadas_ia.jsonl", ahora=AHORA,
+                     archivo_tiempos=_escribir(tmp_path, [_reg(1, 2.0, 30, fondo=0), _reg(1, 3.0, 120, fondo=0)]))
+    assert any("aún no hay peticiones a fondo" in s for s in salida)
+    assert any("aparte, respondidas en rápido: 2, mediana 2,5 s, largas 1 (no cuentan para la puerta)" in s for s in salida)
     salida = []
     TIE.principal_ia([], salida.append, archivo=tmp_path / "llamadas_ia.jsonl", archivo_tiempos=tmp_path / "no-hay.jsonl", ahora=AHORA)
     assert any("aún no hay peticiones a fondo con su última llamada apuntada" in s for s in salida)

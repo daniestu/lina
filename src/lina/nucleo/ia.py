@@ -509,7 +509,7 @@ _llamadas: list[tuple[float, str]] = []                       # (segundos, resul
 _cerrojo_llamadas = threading.Lock()
 MAX_LLAMADAS_ANOTADAS = 30
 _cuenta_peticion = [0]                                       # A8: todas las llamadas a la IA de la petición en curso (para su tope), sin límite de anotación
-_ultima_respuesta: list = [None]                             # V5a: (segundos, tokens de salida) de la última llamada que trajo el texto de la respuesta
+_ultima_respuesta: list = [None]                             # V5a: (segundos, tokens de salida, 1 si fue a fondo) de la última llamada con la respuesta
 MOTIVOS_RESPUESTA = ("normal", "a_fondo", "hechos", "reintento")   # V5a: las llamadas que escriben la respuesta (no el revisor, ni resúmenes, ni consultas)
 
 
@@ -524,7 +524,7 @@ def _turno_medido(proveedor, clave, modelo, *args, **kwargs):
         if len(_llamadas) < MAX_LLAMADAS_ANOTADAS:
             _llamadas.append((round(segundos, 3), resultado))
         if es_texto_de_respuesta(r, _motivo_fijo[0] or _motivo_actual.get()):
-            _ultima_respuesta[0] = (round(segundos, 3), _tokens_de_salida(r))
+            _ultima_respuesta[0] = (round(segundos, 3), _tokens_de_salida(r), 1 if _grupo_actual.get() == "profundo" else 0)
     _apuntar_llamada(clave, modelo, args, kwargs, r, segundos, resultado)
     return r
 
@@ -541,6 +541,18 @@ def _tokens_de_salida(r):
 
 
 _motivo_actual: contextvars.ContextVar = contextvars.ContextVar("motivo_llamada", default="normal")
+_grupo_actual: contextvars.ContextVar = contextvars.ContextVar("grupo_llamada", default="")
+
+
+@contextmanager
+def grupo_llamada(grupo):
+    """V5a: con qué grupo de modelos se llama dentro de este bloque («rapido» o «profundo»). Es el modo de VERDAD de cada llamada: una petición que
+    empezó rápida y que la IA o el código pasan a fondo a mitad de camino responde con una llamada del grupo «profundo»."""
+    marca = _grupo_actual.set(grupo)
+    try:
+        yield
+    finally:
+        _grupo_actual.reset(marca)
 _motivo_fijo: list = [None]
 
 
@@ -649,7 +661,8 @@ def recoger_llamadas():
 
 
 def recoger_ultima_respuesta():
-    """V5a: (segundos, tokens de salida) de la última llamada que trajo el texto de la respuesta desde la última vez, o None; la deja a cero."""
+    """V5a: (segundos, tokens de salida, 1 si fue a fondo) de la última llamada que trajo el texto de la respuesta desde la última vez, o None; la
+    deja a cero."""
     with _cerrojo_llamadas:
         ultima, _ultima_respuesta[0] = _ultima_respuesta[0], None
     return ultima
