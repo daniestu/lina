@@ -222,7 +222,7 @@ def cambios_de_forma(dichos):
 
 def comparar(antes1, antes2, despues1, despues2):
     """Reparte las frases: las que no se pueden juzgar se apartan, y una regresión es estar bien en las dos de antes y mal en las dos de después."""
-    r = {"inestables": [], "incompletas": [], "regresiones": [], "dudosas": [], "mejoras": [], "iguales": []}
+    r: dict[str, list] = {"inestables": [], "incompletas": [], "regresiones": [], "dudosas": [], "mejoras": [], "iguales": []}
     for frase in sorted(set(antes1) | set(antes2) | set(despues1) | set(despues2)):
         a1, a2, d1, d2 = (n.get(frase) for n in (antes1, antes2, despues1, despues2))
         if None in (a1, a2, d1, d2):

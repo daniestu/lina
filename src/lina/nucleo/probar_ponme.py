@@ -169,7 +169,7 @@ def _asistente():
             abiertas.append(comando.split(None, 1)[1].strip().strip("'\"") if " " in comando else "")
             return "Lanzado."
         return real(self, args)
-    H.Ejecutor.herramienta = herramienta
+    setattr(H.Ejecutor, "herramienta", herramienta)          # (se deshace al acabar, como antes)
     a = A.Asistente()
     a.titulo, a.contexto = "", {"tipo": "general", "nombre": None, "clase": ""}
     a.hilo_captura, a.ruta_captura, a.ventana_al_pulsar = None, None, {}
@@ -179,7 +179,7 @@ def _asistente():
 def pasar(frase, A, a, abiertas, tope=TOPE_SEG, antes=()):
     """(abiertas, dicho, segundos) de una petición, cortándola si pasa de `tope`. `antes`: [(pregunta, respuesta)] de la conversación previa."""
     abiertas.clear()
-    dicho = []
+    dicho: list = []
     a.decir = dicho.append
     a._hablar = lambda texto, *x, **k: None
     a.historial = [m for pregunta, respuesta in antes for m in ({"rol": "user", "texto": pregunta}, {"rol": "model", "texto": respuesta})]
@@ -223,7 +223,8 @@ def principal(argv, salida=print, vigia=None):
     from lina.nucleo import vigia_medida as VIG
     vigia = vigia or VIG.Vigia()                        # S9g: aquí las órdenes son de verdad: si cambian tu sistema, la medida se para
     vigia.empezar(salida)
-    cuenta, filas = {}, []
+    cuenta: dict = {}
+    filas = []
     with solo_clave_gratuita(not con_pago), IA.solo_medida():
         A, a, abiertas = _asistente()
         for frase, juez in casos:

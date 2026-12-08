@@ -28,6 +28,7 @@ import time
 from pathlib import Path
 
 import fnmatch
+from typing import Any
 
 from lina.escritorio import sesion as SES
 from lina.nucleo import aislamiento as AIS
@@ -840,7 +841,8 @@ def sombras_sin_original(comando, casa=None, existe=os.path.exists):
     """S9j: los archivos que la orden escribe en tu carpeta para TAPAR uno del sistema que no existe. Por hechos: si la orden tapa al menos un archivo
     del sistema que existe (así se sabe que lo que hace es tapar), cualquier otro que escriba en la misma carpeta y no tape nada es un error (un nombre
     mal puesto). Si no tapa nada que exista, no se juzga: puede ser un archivo nuevo tuyo. Sin nombres de programas: lo dice el sistema de archivos."""
-    tapan, sin_original = {}, {}
+    tapan: dict = {}
+    sin_original: dict = {}
     for ruta, tapados, _ in escritos_que_tapan(comando, casa, existe):
         (tapan if tapados else sin_original).setdefault(os.path.dirname(ruta), []).append(ruta)
     return [r for carpeta, rutas in sin_original.items() if carpeta in tapan for r in rutas]
@@ -1311,7 +1313,8 @@ MAX_ORDEN_RECETA = 280           # A16b: una orden más larga no cabe en una rec
 def sin_carpeta_personal(comando, casa):
     """La orden con tu carpeta personal como ~ (o $HOME dentro de comillas dobles, donde ~ no se expande): una receta no lleva tu usuario."""
     casa = str(casa).rstrip("/")
-    salida, i = [], 0
+    salida: list = []
+    i = 0
     while True:
         j = comando.find(casa + "/", i)
         if j < 0 or not casa:
@@ -1505,6 +1508,9 @@ def modo_aislar():
 
 
 class Ejecutor:
+    sin_anotar = False                          # lo pone a True un momento quien hace un cambio que no es del usuario (probar_ajuste_kde)
+    _abiertas: Any = None                       # S9i: la última orden que escribió en carpetas de solo lectura
+
     def __init__(self, avisar=None, confirmar=True):
         self.avisar = avisar or (lambda texto: None)
         self.en_privado = lambda: False          # A15: lo pone el asistente; en modo privado la salida de un fallo no se guarda
@@ -1683,7 +1689,7 @@ class Ejecutor:
         if (clase == "critico" and self.confirmar and not self.contaminado and _politica()["modo"] != "prudente"
                 and _secciones_de(comando) == {"persistencia"}):
             escritas = {os.path.normpath(_abs(i[1])) for i in _intenciones_de_cambio(comando) if i[0] == "escribe"} if diario else set()
-            origenes = []                                # S9k: lo que copia un cp, con su huella, para comprobarlo justo antes de ejecutar
+            origenes: list = []                          # S9k: lo que copia un cp, con su huella, para comprobarlo justo antes de ejecutar
             inocuo, por_que = EF.reversible_e_inocuo(comando, _HOME, se_puede_deshacer=lambda r: os.path.normpath(r) in escritas, origenes=origenes)
             if inocuo:                                   # A16: solo escribe archivos de claves de tu carpeta que no hacen ejecutar nada, y se puede deshacer
                 anotar(f"[reversible] {comando}  # sin «sí»: solo escribe en tu carpeta, se puede deshacer y no hace ejecutar nada")

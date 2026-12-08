@@ -32,6 +32,7 @@ import unicodedata
 from pathlib import Path
 
 import numpy as np
+from typing import Any
 from lina.nucleo import ajustes as AJ
 from lina.nucleo import idioma as IDI
 from lina.nucleo import plataforma as PL
@@ -84,7 +85,7 @@ class Config:
     Sin ruta: se leen y se guardan en config.toml (ver ajustes.py). Con ruta: un archivo suelto «clave = valor» (para pruebas y uso antiguo)."""
 
     def __init__(self, ruta=None, ajustes=None):
-        self.ruta = Path(ruta) if ruta else None
+        self.ruta: Any = Path(ruta) if ruta else None    # sin ruta, manda AJ (self.ajustes)
         self.ajustes = None if ruta else (ajustes or AJ.actuales(log=lambda m: None))
         self.valores = dict(PREDETERMINADOS)
         self.mtime = None
@@ -549,7 +550,7 @@ class Segmentador:
         self.umbral_min = umbral_min
         self.bloques_silencio = max(1, int(silencio_fin * FRECUENCIA / BLOQUE))
         self.max_bloques = int(max_seg * FRECUENCIA / BLOQUE)
-        self.pre = collections.deque(maxlen=max(1, int(preroll * FRECUENCIA / BLOQUE)))
+        self.pre: collections.deque = collections.deque(maxlen=max(1, int(preroll * FRECUENCIA / BLOQUE)))
         self.min_voz = max(1, int(min_voz * FRECUENCIA / BLOQUE))
         self.suelo = 0.003
         self.reiniciar()
@@ -748,12 +749,12 @@ class ManosLibres:
         self._sin_bajar_hasta = 0.0       # V6: tras una bajada en falso, no se vuelve a bajar hasta aquí
         self._pausa_falsa = 0.0           # V6: la última pausa que se puso (0 = ninguna en curso)
         self._ultima_falsa = None         # V6: cuándo acabó la última pausa (para saber si las bajadas en falso siguen)
-        self._juez = None                 # V6: el Silero que mira si un trozo lleva voz humana de verdad
+        self._juez: Any = None            # V6: el Silero que mira si un trozo lleva voz humana de verdad
         self._oido = None                 # V6: el Silero de la bajada (aparte del que corta las frases): se carga al usarla
         self._oido_roto = False
         self._reiniciar_bajada()
         self._umbral_bajada = self._calcular_umbral_bajada()
-        self.cola = queue.Queue(maxsize=600)
+        self.cola: queue.Queue = queue.Queue(maxsize=600)
         self.modo = None                  # None | "orden" (ha dicho el nombre y falta la orden)
         self.limite_orden = 0.0
         self.seguimiento_hasta = 0.0
@@ -996,7 +997,7 @@ class ManosLibres:
     def _reiniciar_bajada(self):
         self._racha = self._fuertes = self._sin_voz = 0
         self._desde_voz = []              # los bloques desde que empezó esta voz (con un poco de antes), para mirar su principio
-        self._antes_voz = collections.deque(maxlen=10)
+        self._antes_voz: collections.deque = collections.deque(maxlen=10)
         self._soltada = False             # ya se miró y no era el nombre: no se vuelve a bajar hasta que esta voz acabe
         self._mirado = False
         self._fin_voz_t = None

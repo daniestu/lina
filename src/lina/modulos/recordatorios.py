@@ -12,6 +12,7 @@ import re
 import threading
 import unicodedata
 from datetime import datetime, timedelta
+from typing import Any, cast
 from lina.nucleo import idioma as IDI
 from lina.nucleo import rutas as RUT
 
@@ -82,7 +83,7 @@ def _relativo(t, ref):
     elif unidad.startswith("h"):
         d = timedelta(hours=cantidad)
         if extra:
-            d += timedelta(minutes=30 if extra == "media" else 15 if extra == "cuarto" else _n(re.match(_N, extra).group(1)))
+            d += timedelta(minutes=30 if extra == "media" else 15 if extra == "cuarto" else _n(cast(re.Match, re.match(_N, extra)).group(1)))
     elif unidad.startswith("dia"):
         d = timedelta(days=cantidad)
     elif unidad.startswith("semana"):
@@ -139,7 +140,7 @@ def _hora(t):
     am = bool(re.search(r"\bam\b|\ba\.m\b", t)) or parte in ("manana", "madrugada")
     if h < 0:
         h += 24
-    if not (0 <= h <= 24 and 0 <= mi <= 59):
+    if not (0 <= h <= 24 and 0 <= cast(int, mi) <= 59):                  # (con hora, el minuto siempre está puesto)
         raise ValueError("Esa hora no existe.")
     if h == 24:
         h = 0
@@ -273,7 +274,7 @@ def _relativo_en(t, ref):
     if unidad.startswith(("hour", "hr")):
         d = timedelta(hours=cantidad)
         if extra:
-            d += timedelta(minutes=30 if extra == "half" else 15 if extra == "quarter" else _n_en(re.match(_N_EN, extra).group(1)))
+            d += timedelta(minutes=30 if extra == "half" else 15 if extra == "quarter" else _n_en(cast(re.Match, re.match(_N_EN, extra)).group(1)))
         return ref + d
     if unidad.startswith("day"):
         return ref + timedelta(days=cantidad)
@@ -325,7 +326,7 @@ def _hora_en(t):
     am = ampm == "am" or parte in ("manana",)
     if h < 0:
         h += 24
-    if not (0 <= h <= 24 and 0 <= mi <= 59):
+    if not (0 <= h <= 24 and 0 <= cast(int, mi) <= 59):                  # (con hora, el minuto siempre está puesto)
         raise ValueError("Esa hora no existe.")
     if h == 24:
         h = 0
@@ -457,7 +458,8 @@ def parse_cuando(texto, ref=None):
     m = re.search(r"\b(\d{4})-(\d{1,2})-(\d{1,2})[ t]+(\d{1,2}):(\d{2})\b", t)
     relativo = False
     if m:
-        dt = datetime(*[int(x) for x in m.groups()])
+        anio, mes, dia, h24, minuto = (int(x) for x in m.groups())
+        dt = datetime(anio, mes, dia, h24, minuto)
     elif en:
         dt, relativo = _cuando_en(t, ref, original)
     else:
@@ -468,7 +470,7 @@ def parse_cuando(texto, ref=None):
             semana = None
             if isinstance(fecha, tuple):
                 fecha, semana = fecha
-            hora = _hora(t)
+            hora: Any = _hora(t)
             if fecha is None and hora is None:
                 partes = {"manana": (9, 0), "tarde": (17, 0), "noche": (21, 0)}
                 for clave, hm in partes.items():

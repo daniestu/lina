@@ -32,6 +32,7 @@ import wave
 from pathlib import Path
 
 import numpy as np
+from typing import Any
 
 from lina.nucleo import ajustes as AJ
 from lina.nucleo import rutas as RUT
@@ -368,8 +369,8 @@ def oyente(transcribir, cfg, reloj, pitidos, asistente=None, suena=False):
     a = asistente or _AsistenteDeMedida(reloj)
     ml = ML.ManosLibres(a, transcribir, log=lambda m: None, pitido=lambda f: pitidos.append((f, reloj())), reloj=reloj, cfg=cfg,
                         pactl=lambda *x, **k: "")
-    ml._sonido_en_espera_de_orden = lambda: None              # el volumen no se toca (y sin hilos de temporizador)
-    ml._suena_algo = lambda: suena
+    setattr(ml, "_sonido_en_espera_de_orden", lambda: None)   # el volumen no se toca (y sin hilos de temporizador)
+    setattr(ml, "_suena_algo", lambda: suena)
     ml.t_config = float("inf")
     return ml, a
 
@@ -380,7 +381,8 @@ def pasar(audio, transcribir, cfg, parar_al_activar=True, orden=None, fin_nombre
     `fondo_extra(n)` da más fondo si hace falta alargar el audio para que quepa la orden. → {pitidos, ordenes, bajadas, trozos [{ini, fin, texto, activa}]}."""
     audio = np.array(audio, dtype=np.float32)
     tiempo = {"audio": 0.0, "whisper": 0.0}
-    pitidos, trozos = [], []
+    pitidos: list = []
+    trozos = []
 
     def reloj():
         return tiempo["audio"] + tiempo["whisper"]
@@ -508,7 +510,7 @@ def trampas_en(transcribir, cfg, frases_trampa, fondo, db, minutos, nivel_sala, 
 
 def desglose(filas):
     """{"voz": {nombre: [detectados, n]}, "velocidad": …, "forma": …, "fallos": {sin_trozo, sin_nombre}}."""
-    salida = {"voz": {}, "velocidad": {}, "forma": {}, "fallos": {"sin_trozo": 0, "sin_nombre": 0}}
+    salida: dict[str, dict[str, Any]] = {"voz": {}, "velocidad": {}, "forma": {}, "fallos": {"sin_trozo": 0, "sin_nombre": 0}}
     for f in filas:
         for campo in ("voz", "velocidad", "forma"):
             c = salida[campo].setdefault(str(f[campo]), [0, 0])
@@ -540,7 +542,7 @@ def medir_digital(transcribir, cfg, frases, frases_trampa, fondos_, minutos_tram
     con_detector(cfg, detector, pista, bajada)
     azar = random.Random(semilla)
     condiciones, desgloses, detalle_frases = {}, {}, {}
-    planes = [(T("sin fondo"), frases, None, None), (T("sin fondo, voz baja"), bajar(frases, VOZ_BAJA), None, None)]
+    planes: list[tuple] = [(T("sin fondo"), frases, None, None), (T("sin fondo, voz baja"), bajar(frases, VOZ_BAJA), None, None)]
     if not solo_sin_fondo:
         planes += [(f"{nombre} {db:+d} dB", frases, f, db) for nombre, f in fondos_.items() for db in NIVELES_DB]
     for clave, lista, fondo, db in planes:
@@ -548,7 +550,7 @@ def medir_digital(transcribir, cfg, frases, frases_trampa, fondos_, minutos_tram
         condiciones[clave], desgloses[clave], detalle_frases[clave] = resumen(filas), desglose(filas), filas
         avance(T("  {clave}: {d} de {n}", clave=clave, d=condiciones[clave]["detectados"], n=condiciones[clave]["n"]))
     falsas, detalle_trampas = {}, {}
-    planes_t = [(T("sin fondo"), None, None)]
+    planes_t: list[tuple] = [(T("sin fondo"), None, None)]
     if not solo_sin_fondo:
         planes_t += [(f"{nombre} {db:+d} dB", f, db) for nombre, f in fondos_.items() for db in NIVELES_TRAMPA_DB]
     for clave, fondo, db in planes_t:
@@ -596,7 +598,7 @@ def clasificar_trampas(frases_trampa, transcribir, cfg):
 
 def por_frase(detalle_trampas, clases):
     """{frase: {condición: activaciones}}, con las frases en el orden de TRAMPAS."""
-    salida = {t: {} for t in clases}
+    salida: dict[str, dict] = {t: {} for t in clases}
     for clave, activaciones in detalle_trampas.items():
         for a in activaciones:
             for f in a["frases"]:
@@ -718,7 +720,7 @@ def medir_acustico(transcribir, cfg, frases, frases_trampa, salida_audio, abrir_
     azar = random.Random(semilla)
     plan = [("frase", e, v) for e in frases for v in VOLUMENES_ACUSTICO] + [("trampa", t, v) for t in frases_trampa for v in VOLUMENES_ACUSTICO]
     azar.shuffle(plan)
-    filas = {v: [] for v in VOLUMENES_ACUSTICO}
+    filas: dict[Any, list] = {v: [] for v in VOLUMENES_ACUSTICO}
     falsas = {v: 0 for v in VOLUMENES_ACUSTICO}
     hilo = threading.Thread(target=trabajar, daemon=True)
     with abrir_micro(lambda b: cola.put_nowait(b) if not cola.full() else None):
@@ -777,7 +779,7 @@ def frases_en_vivo(nombre, reinicio=()):
     """[{forma, nombre, orden, dicho}]: diez de un tirón y diez en dos tiempos, intercaladas, siempre en el mismo orden. Con `reinicio` (tus frases de
     reinicio de comandos.txt), detrás de esas veinte, cada una de un tirón y en dos tiempos, marcadas con «reinicio» (se cuentan aparte)."""
     n = nombre.capitalize()
-    salida = []
+    salida: list[dict[str, Any]] = []
     for una, dos in zip(EN_VIVO_UNA, EN_VIVO_DOS):
         salida.append({"forma": "una_frase", "orden": una, "dicho": f"Oye {n}, {una}"})
         salida.append({"forma": "dos_tiempos", "orden": dos, "dicho": f"Oye {n}  …(pitido)…  {dos}"})
@@ -884,7 +886,7 @@ def medir_en_vivo(transcribir, cfg, frases, trampas_vivo, salida=print, entrada=
     pitidos: list = []
     fines: list = []
     es_voz = medidor or _medidor_de_voz()
-    oido = {"activa": False, "trozos": [], "ecos": 0}
+    oido: dict[str, Any] = {"activa": False, "trozos": [], "ecos": 0}
     if pista_antigua is None:
         pista_antigua = getattr(transcribir, "pista_antigua", None)
     if es_reinicio is None:
@@ -1050,7 +1052,7 @@ def informe_en_vivo(datos, etiqueta, ajustes, condicion, cfg=None):
                          n=sum(int(x.get("ecos") or 0) for x in todas))]
     if any("reinicio_sin_pedirlo" in x for x in todas):
         lineas.append(T("Reinicios que no pediste (habrían borrado tu conversación): {n}", n=sum(int(x.get("reinicio_sin_pedirlo") or 0) for x in todas)))
-    descartes = {}
+    descartes: dict = {}
     for x in todas:
         for m, n in (x.get("descartes") or {}).items():
             descartes[m] = descartes.get(m, 0) + n
@@ -1294,15 +1296,15 @@ def _whisper(salida):
     suelto = config_de_medida()
 
     def transcribir(audio):
-        ml = transcribir.oyente                                # el manos libres que lo usa: sus ajustes (pista ligera, filtros) y sus descartes
+        ml = getattr(transcribir, "oyente")                    # el manos libres que lo usa: sus ajustes (pista ligera, filtros) y sus descartes
         cfg = ml.cfg if ml is not None else suelto
         opciones = ML.opciones_whisper(cfg.nombre, pista, PROMPT_WHISPER_CARACTERES, ligera=cfg.si("pista_ligera"), reinicio=reinicio)
         if ml is not None:
             ml.pista_en_uso = opciones["initial_prompt"]
         segmentos, _ = modelo.transcribe(audio, **opciones)
         return ML.texto_de_segmentos(list(segmentos), filtrar=cfg.si("filtrar_alucinaciones"), al_descartar=ml._descartar if ml is not None else None)
-    transcribir.oyente = None
-    transcribir.pista_antigua = pista                          # la de antes, con tus frases de reinicio: para contar en vivo lo que Whisper repite de ella
+    setattr(transcribir, "oyente", None)
+    setattr(transcribir, "pista_antigua", pista)                          # la de antes, con tus frases de reinicio: para contar en vivo lo que Whisper repite de ella
     return transcribir
 
 

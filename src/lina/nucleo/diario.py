@@ -82,7 +82,8 @@ def marcar(id_entrada, **campos):
 
 def listar(n=None):
     """Las entradas, la más reciente primero, con las actualizaciones ya aplicadas."""
-    entradas, orden = {}, []
+    entradas: dict = {}
+    orden = []
     try:
         lineas = _archivo().read_text(encoding="utf-8").splitlines()
     except OSError:

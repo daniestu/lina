@@ -96,7 +96,7 @@ class Anthropic(P.Proveedor):
             contenido = list(datos["content"])
         except (KeyError, ValueError, TypeError, AttributeError):
             return P.ErrorIA("vacia", r.status_code, "respuesta vacía o bloqueada")
-        llamadas = [P.Llamada(b.get("name", ""), b.get("input") if isinstance(b.get("input"), dict) else {}, b.get("id"))
+        llamadas = [P.Llamada(b.get("name", ""), b["input"] if isinstance(b.get("input"), dict) else {}, b.get("id"))
                     for b in contenido if isinstance(b, dict) and b.get("type") == "tool_use"]
         texto = " ".join(b.get("text", "") for b in contenido if isinstance(b, dict) and b.get("type") == "text").strip()
         if not texto and not llamadas:

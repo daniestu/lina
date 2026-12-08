@@ -27,6 +27,7 @@ import subprocess
 import sys
 import threading
 import time
+from typing import Any
 
 from lina.nucleo import plataforma as PL
 from lina.nucleo import rutas as RUT
@@ -185,7 +186,7 @@ class Indicador:
         self.reloj = reloj
         self.lanzar = lanzar or self._lanzar
         self.python = python or (PYTHON_GTK if os.path.exists(PYTHON_GTK) else sys.executable)
-        self.proc = None
+        self.proc: Any = None
         self.modo_enviado = None
         self.ajustes_enviados = None
         self.fallos = 0
@@ -396,10 +397,11 @@ def servir(entrada=None, salida=None):
     if Gdk.Display.get_default() is None:
         decir(T("SIN PANTALLA (no hay sesión gráfica accesible para este proceso)"))
         return 3
-    capa = None
+    capa: Any = None
     try:
         gi.require_version("GtkLayerShell", "0.1")
-        from gi.repository import GtkLayerShell as capa
+        from gi.repository import GtkLayerShell
+        capa = GtkLayerShell
         if not capa.is_supported():
             capa = None
     except Exception:
@@ -407,7 +409,7 @@ def servir(entrada=None, salida=None):
     decir(T("método: capa layer-shell (por encima de todo)") if capa else
           T("método: ventana normal transparente (poco fiable en Wayland: falta gtk-layer-shell)"))
 
-    estado = {"modo": "off", "color": COLORES["azul"], "grosor": 40, "intensidad": 1.0, "t0": time.time(), "ventanas": []}
+    estado: dict[str, Any] = {"modo": "off", "color": COLORES["azul"], "grosor": 40, "intensidad": 1.0, "t0": time.time(), "ventanas": []}
 
     def pintar(ventana, cr):
         cr.set_operator(cairo.OPERATOR_SOURCE)
@@ -587,9 +589,11 @@ def probar():
     """Enciende cada modo unos segundos para ver los colores y qué método de dibujo se usa."""
     p = subprocess.Popen([PYTHON_GTK if os.path.exists(PYTHON_GTK) else sys.executable, "-m", "lina.voz.indicador", "--servir"],
                          stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1, env=_entorno_hijo())
+    assert p.stdin is not None and p.stdout is not None                   # con PIPE siempre los hay
+    salida, entrada = p.stdout, p.stdin
 
     def lee():
-        for l in p.stdout:
+        for l in salida:
             print("  " + l.rstrip())
     threading.Thread(target=lee, daemon=True).start()
     time.sleep(1.5)
@@ -599,11 +603,11 @@ def probar():
             print(T("El dibujo se ha cerrado (código {v1}); mira el mensaje de arriba.", v1=p.returncode))
             return 1
         print(f"→ {texto}")
-        p.stdin.write(f"modo {modo}\n")
-        p.stdin.flush()
+        entrada.write(f"modo {modo}\n")
+        entrada.flush()
         time.sleep(3)
-    p.stdin.write("modo off\nsalir\n")
-    p.stdin.flush()
+    entrada.write("modo off\nsalir\n")
+    entrada.flush()
     time.sleep(0.5)
     print(T("Hecho. ¿Has visto el resplandor en los bordes? Si no: mira el «método» de arriba."))
     return 0

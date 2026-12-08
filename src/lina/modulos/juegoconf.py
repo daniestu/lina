@@ -317,7 +317,7 @@ def mangohud(args):
     except OSError as e:
         return f"No he podido escribir {RUTA_MANGOHUD}: {e}"
     despues = _leer_mangohud() or []
-    activas_ahora = {(_ACTIVA.match(l).group(1)) for l in _activas(despues) if _ACTIVA.match(l)}
+    activas_ahora = {m.group(1) for l in _activas(despues) if (m := _ACTIVA.match(l))}
     comprobado = accion == "activar" and all(c in activas_ahora for c, _ in opciones)
     return (f"Hecho ({', '.join(resumen)}). " + (f"Copia anterior: {copia.name}. " if copia else "Archivo nuevo. ")
             + ("COMPROBADO: leído de nuevo, está en el archivo.\n" if comprobado else "")
@@ -375,7 +375,7 @@ def vdf_parse(texto):
         return ("s", texto[ini:pos])
 
     def objeto(con_llave):
-        d = {}
+        d: dict = {}
         while True:
             t = token()
             if t is None:
@@ -560,7 +560,7 @@ def validar_opciones(texto):
     if error:
         return error, []
     pre, _, _ = _partir(tokens)
-    avisos = []
+    avisos: list = []
     for t in pre:
         if _ENV.match(t):
             continue

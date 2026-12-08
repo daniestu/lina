@@ -7,10 +7,16 @@ from lina.nucleo.ia import _abortar
 from lina.nucleo.registro import log
 from lina.nucleo.turnos import peticion_de_receta
 import re
-from typing import Any
+from typing import Any, TYPE_CHECKING
 
 
-class MixinInterfaz:
+if TYPE_CHECKING:                                    # M5: lo que esta parte usa del Asistente completo, para mypy (al ejecutarse, nada)
+    from lina.nucleo.asistente_base import BaseAsistente as _Base
+else:
+    _Base = object
+
+
+class MixinInterfaz(_Base):
     # Declarados (solo el tipo, sin valor) para mypy: el valor de partida está en asistente.TareaActual
     pasos_interfaz: int
     pasos_receta: list

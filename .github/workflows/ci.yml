@@ -29,10 +29,9 @@ jobs:
         run: pytest --cov --cov-report=term
 
   tipos:
-    name: Tipos (mypy, informativo)
+    name: Tipos (mypy)
     runs-on: ubuntu-latest
-    # De momento no bloquea: sirve para ver cuántos avisos hay y bajarlos módulo a módulo.
-    continue-on-error: true
+    # M5 (2026-12-08): todo el paquete pasa con check_untyped_defs; un aviso nuevo para el CI.
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5

@@ -14,6 +14,7 @@ import random
 import time
 
 import numpy as np
+from typing import Any
 
 from lina.nucleo import ajustes as AJ
 from lina.nucleo import directas as DIR
@@ -53,7 +54,7 @@ def medir_tanda(grabaciones, transcribir, valores=VALORES, sensibilidad=0.012, e
     completos = {}
     resultado, ejemplos = {}, []
     for v in valores:
-        r = {"frases": len(grabaciones), "cortadas": 0, "antes": 0, "sin_voz": 0, "nunca": 0, "esperas": [], "frente_a_pulsar": []}
+        r: dict[str, Any] = {"frases": len(grabaciones), "cortadas": 0, "antes": 0, "sin_voz": 0, "nunca": 0, "esperas": [], "frente_a_pulsar": []}
         for i, (frase, audio) in enumerate(grabaciones):
             con_cola = np.concatenate([audio, cola_de_fondo(audio, cola_seg, semilla=i)])
             fin, corte, espera = FDF.donde_termina(con_cola, silencio_fin=v, umbral_min=sensibilidad, espera_inicial=espera_inicial)
@@ -129,7 +130,7 @@ def informe(por_tanda, ejemplos, sensibilidad):
 
 
 def principal(argv, salida=print, cargar=MAS._cargar_gpu):
-    valores = VALORES
+    valores: tuple[float, ...] = VALORES
     if argv:
         try:
             valores = tuple(sorted({round(float(x), 2) for x in argv[0].split(",") if x.strip()}))

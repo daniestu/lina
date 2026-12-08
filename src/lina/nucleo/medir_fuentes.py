@@ -12,6 +12,7 @@ import re
 import statistics
 import time
 from concurrent.futures import ThreadPoolExecutor, wait
+from typing import Any
 
 from lina.nucleo import rutas as RUT
 from lina.nucleo.idioma import N_, T
@@ -204,7 +205,7 @@ def resumen_r3(registros, veredictos):
                 malos += 1
             else:
                 buenos += 1
-    por_pareja = {}
+    por_pareja: dict = {}
     for (frase, ident, _), v in veredictos.items():
         por_pareja.setdefault((frase, ident), set()).add(v)
     return {"bien_rechazadas": buenos, "mal_rechazadas": malos, "faltan": faltan, "discordantes": sorted(k for k, v in por_pareja.items() if len(v) > 1), "finales": finales}
@@ -212,7 +213,7 @@ def resumen_r3(registros, veredictos):
 
 def resumir(registros):
     """Los números, sin los grises: aciertos, «no la usa» (y qué hizo en su lugar) y graves (de más o id equivocado), en total y dentro del mismo juego."""
-    r = {"total": 0, "debian": 0, "no_la_usa": 0, "rechazadas": 0, "memoria": 0, "buscar": 0, "graves": 0, "de_mas": 0, "id_mal": 0, "juego_total": 0, "juego_graves": 0, "por_grupo": {}, "gris": {}, "fallos": {}}
+    r: dict[str, Any] = {"total": 0, "debian": 0, "no_la_usa": 0, "rechazadas": 0, "memoria": 0, "buscar": 0, "graves": 0, "de_mas": 0, "id_mal": 0, "juego_total": 0, "juego_graves": 0, "por_grupo": {}, "gris": {}, "fallos": {}}
     for x in registros:
         grupo, hizo = x["grupo"], x["hizo"]
         if grupo == "gris":
@@ -439,7 +440,7 @@ def probar(frase, salida=print):
     if isinstance(r, PROV.ErrorIA):
         salida(T("La IA no ha respondido: {motivo}.", motivo=r.resumen[:120]))
         return 1
-    elegida = next((str((ll.args or {}).get("id", "")) for ll in r.llamadas or [] if ll.nombre == "usar_fuente"), None)
+    elegida = next((str((ll.args or {}).get("id", "")) for ll in (r.llamadas if r else None) or [] if ll.nombre == "usar_fuente"), None)
     if elegida is None:
         salida(T("La IA no elegiría ninguna fuente."))
         return 0

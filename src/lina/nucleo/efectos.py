@@ -51,7 +51,8 @@ def hace_ejecutar(contenido):
 
 def _trozos_con_heredoc(comando):
     """[(texto de la orden, cuerpo del heredoc o None)]: cada línea de la orden, con el cuerpo de su heredoc pegado (sin trocearlo como órdenes)."""
-    lineas, salida, i = str(comando).split("\n"), [], 0
+    lineas, i = str(comando).split("\n"), 0
+    salida: list[tuple[str, str | None]] = []
     while i < len(lineas):
         linea = lineas[i]
         m = _HEREDOC.search(linea)
@@ -250,7 +251,7 @@ def reversible_e_inocuo(comando, casa=None, existe=os.path.exists, se_puede_desh
         return False, "no escribe nada"
     from lina.nucleo import contexto as CTX
     from lina.nucleo.clasificador import _es_lectura
-    quedara = {}                                           # lo que va teniendo cada archivo a lo largo de la orden (> y luego >>)
+    quedara: dict = {}                                           # lo que va teniendo cada archivo a lo largo de la orden (> y luego >>)
     for ruta, contenido, op in hechas:
         if not (ruta == casa or ruta.startswith(casa + os.sep)) or CTX.protegida(ruta, casa):
             return False, f"escribe fuera de tu carpeta o en una ruta protegida ({ruta})"
@@ -278,7 +279,7 @@ def nota_para_la_ia(comando, por_que, casa=None):
     Sin nombres de programas ni de acciones: solo lo que hace la orden. "" si no hay nada que añadir."""
     casa = os.path.normpath(casa or os.path.expanduser("~"))
     if "puede hacer que se ejecute" in por_que:
-        origenes = []
+        origenes: list = []
         escrituras(comando, casa, origenes)                 # solo para saber qué copia (y de dónde)
         copiados = sorted({os.path.basename(o) for o, _ in origenes})
         de_donde = (f" (copia entero {', '.join(copiados)}, con sus claves Exec…)" if copiados else "")

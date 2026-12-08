@@ -11,9 +11,16 @@ import os
 import re
 import shlex
 import shutil
+from typing import TYPE_CHECKING
 
 
-class MixinAjustes:
+if TYPE_CHECKING:                                    # M5: lo que esta parte usa del Asistente completo, para mypy (al ejecutarse, nada)
+    from lina.nucleo.asistente_base import BaseAsistente as _Base
+else:
+    _Base = object
+
+
+class MixinAjustes(_Base):
     def probar_ajuste_kde(self, args):
         """Escribe un ajuste de KDE, recarga el programa, abre su panel, LEE en pantalla qué valor muestra y lo compara con el esperado.
         Si no coincide, lo revierte. Así nunca se da por bueno algo que no tiene efecto."""

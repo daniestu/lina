@@ -204,6 +204,7 @@ def vigilar(al_pulsar, ajuste=None, log=print, sysfs=SYSFS, dev=DEV, dormir=time
         if fd is None:
             dormir(vuelta)
             continue
+        assert combinacion is not None and actual is not None        # se ponen a la vez que se abre el dispositivo
         try:
             falta = combinacion.falta()
             listo = select.select([fd], [], [], vuelta if falta is None else min(vuelta, falta))[0]
@@ -247,7 +248,9 @@ def aprender(salida=print, entrada=input, sysfs=SYSFS, dev=DEV, espera=15, ahora
         except OSError:
             pass
     salida(T("Mantén pulsado el botón o la combinación que quieras y suéltalo (tienes {s} s). Los teclados no se leen.", s=espera))
-    pulsados, maximo, elegido = {}, {}, None
+    pulsados: dict = {}
+    maximo: dict = {}
+    elegido = None
     fin = ahora() + espera
     try:
         while ahora() < fin and elegido is None and abiertos:

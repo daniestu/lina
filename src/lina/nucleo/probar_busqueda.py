@@ -202,7 +202,7 @@ def _asistente():
     a.titulo, a.contexto = "", {"tipo": "general", "nombre": None, "clase": ""}
     a.hilo_captura, a.ruta_captura, a.ventana_al_pulsar = None, None, {}
     real = a._ejecutar_herramienta
-    a._ejecutar_herramienta = lambda nombre, args: real(nombre, args) if nombre in PERMITIDAS else NO_EJECUTA
+    setattr(a, "_ejecutar_herramienta", lambda nombre, args: real(nombre, args) if nombre in PERMITIDAS else NO_EJECUTA)
     llamadas: list = []
     medido = IA._turno_medido
 
@@ -218,7 +218,7 @@ def _asistente():
 
 def pasar(frase, A, a, llamadas, tope=TOPE_SEG):
     """(dicho, acciones, resultados de las llamadas a la IA, segundos) de una pregunta, cortándola si pasa de `tope`."""
-    dicho = []
+    dicho: list = []
     a.decir = dicho.append
     a._hablar = lambda texto, *x, **k: None
     a.historial, a.hechos_recientes, a.busquedas_hechas, a.origen_respuesta = [], [], [], ""
@@ -272,7 +272,7 @@ def principal(argv, salida=print, preparar=None, pasar_pregunta=None, dormir=tim
         return 5
     tope = MG.Tope(min(MG.tope_de(argv, maximo), MG.restante_del_mes())) if con_pago else None
     if con_pago:
-        salida(MG.frase_estimacion(maximo, tope.eur))
+        salida(MG.frase_estimacion(maximo, tope.eur if tope else 0.0))
     if "--estimar" in argv:
         return 0
     CL.proteger_salida()

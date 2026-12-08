@@ -15,6 +15,7 @@ import re
 import statistics
 import time
 from contextlib import contextmanager
+from typing import Any
 
 from lina.nucleo import rutas as RUT
 from lina.nucleo.idioma import N_, T
@@ -193,7 +194,7 @@ def via_de(reg):
 
 def resumir(registros):
     """Media y mediana de cada fase y de «hasta oírte», y cuál es la fase más lenta (por la media)."""
-    out = {"n": len(registros), "fases": {}}
+    out: dict[str, Any] = {"n": len(registros), "fases": {}}
     for fase in FASES:
         valores = [r["fases"][fase] for r in registros if fase in r["fases"]]
         if valores:
@@ -201,7 +202,7 @@ def resumir(registros):
     totales = [r.get("hasta_oirte", 0.0) for r in registros]
     out["hasta_oirte"] = (statistics.mean(totales), statistics.median(totales)) if totales else None
     lentas = {f: v[0] for f, v in out["fases"].items() if f in HASTA_OIRTE}
-    out["mas_lenta"] = max(lentas, key=lentas.get) if lentas else None
+    out["mas_lenta"] = max(lentas, key=lambda f: lentas[f]) if lentas else None
     return out
 
 
@@ -211,7 +212,7 @@ def resumir_llamadas(registros):
     if not todas:
         return None
     duraciones = [s for s, _ in todas]
-    fallidas = {}
+    fallidas: dict = {}
     for _, r in todas:
         if r != "ok":
             fallidas[r] = fallidas.get(r, 0) + 1
@@ -347,7 +348,8 @@ def resumir_escuchas(registros):
     oye = resumir_oye([r for r in registros if r["fin"] == "oye_lina"])
     falsas = resumir_falsas([r for r in registros if r["fin"] == "bajada_en_falso"])
     registros = [r for r in registros if r["fin"] not in ("oye_lina", "bajada_en_falso")]
-    con, sin = {}, []
+    con: dict = {}
+    sin = []
     ignoradas = sum(1 for r in registros if r["fin"] == "pulsacion_ignorada")
     for r in registros:
         if r["fin"] == "pulsacion_ignorada":
@@ -384,7 +386,7 @@ def resumir_falsas(registros):
     """V6: las bajadas del sonido al oír una voz que no era para Lina: cuántas, cuánto duraron (mediana), el día con más y cuántas pausas llegaron
     al tope (conversación larga)."""
     dur = [r["bajada_ms"] for r in registros if isinstance(r.get("bajada_ms"), (int, float))]
-    por_dia = {}
+    por_dia: dict = {}
     for r in registros:
         por_dia[r["dia"]] = por_dia.get(r["dia"], 0) + 1
     dia = max(sorted(por_dia), key=lambda d: por_dia[d]) if por_dia else None
@@ -510,7 +512,7 @@ def _cuartiles(regs, clave):
 def resumir_ia(registros, precio=None):
     """Por modelo: si la caché se aprovecha (en las llamadas cuyo principio se repite y en las nuevas), cuánto ahorra en tiempo, cuánto pesa el tamaño y qué
     toca según el criterio de la fila V4. `precio(modelo, ent, sal, raz, cache)` → dólares (presupuesto.coste_usd); None = sin coste."""
-    por = {}
+    por: dict = {}
     for r in registros:
         if r.get("res") == "ok" and isinstance(r.get("ent"), int) and r["ent"] > 0:
             por.setdefault(r.get("modelo", "?"), []).append(r)
@@ -552,7 +554,7 @@ def resumir_ia(registros, precio=None):
             lento = principio > UMBRAL_PRINCIPIO_TOKENS and dif is not None and dif >= UMBRAL_DIFERENCIA_SEG
             caro = parte_entrada is not None and parte_entrada > UMBRAL_PARTE_ENTRADA
             decide_tamano = "aligerar" if lento or caro else "no tocar"
-        motivos = {}
+        motivos: dict = {}
         for r in rs:                                                     # la medida no entra aquí: va aparte, en «medida»
             m = motivos.setdefault(r.get("motivo", "sin_motivo"), [0, 0])
             m[0] += 1
@@ -650,7 +652,8 @@ def resumir_v5a(registros):
     (todas, las largas y las cortas) y lo que se ganaría hablando por frases: por petición, su última llamada menos la mediana de las cortas (nunca
     menos de 0); la puerta mira la mediana de eso. Las respondidas en rápido se cuentan aparte, solo para ver. Solo cuentan los registros con el modo
     de la llamada (desde el 2026-12-08): los de antes miraban cómo empezaba la petición y dejaban fuera lo que pasaba a fondo a mitad."""
-    filas, rapidas = [], []
+    filas: list = []
+    rapidas: list = []
     for r in registros:
         u = numeros_de_ultima(r.get("ultima"))
         if not u or len(u) < 3:
@@ -668,7 +671,7 @@ def resumir_v5a(registros):
     return {"n": len(filas), "mediana": _mediana([s for s, _, _ in filas]), "largas": len(largas), "mediana_larga": _mediana(largas),
             "cortas": len(cortas), "referencia": ref, "ganancia": ganancia, "dias": dias, "decide": decide,
             "rapidas": len(rapidas), "mediana_rapida": _mediana([s for s, _, _ in rapidas]),
-            "rapidas_largas": sum(1 for _, sal, _ in rapidas if sal is not None and sal >= V5_CORTA_TOKENS)}
+            "rapidas_largas": len([1 for _, sal, _ in rapidas if sal is not None and sal >= V5_CORTA_TOKENS])}
 
 
 DECISIONES_V5 = {"pasa": N_("pasa: se puede seguir con V5b, hablar por frases."),

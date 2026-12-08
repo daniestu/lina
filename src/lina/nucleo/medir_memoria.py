@@ -12,6 +12,7 @@ directas desactivaría cada regla. Solo lee memoria.json; no escribe nada.
 """
 import math
 import time
+from typing import Any
 
 from lina.nucleo import directas as DIR
 from lina.nucleo import memoria as MEM
@@ -142,7 +143,7 @@ def medir(recuerdos=None, casos=None, directa=DIR.entender):
     casos = CASOS if casos is None else casos
     raices = {r: MEM._raices(t) for r, t in recuerdos.items()}
     es_directa = {p: bool(directa(p)) for p, _ in casos}
-    resultado = {"relevantes": sum(len(e) for _, e in casos), "sin_raices": 0, "reglas": []}
+    resultado: dict[str, Any] = {"relevantes": sum(len(e) for _, e in casos), "sin_raices": 0, "reglas": []}
     for p, esperados in casos:
         _, k = _comunes(p, raices)
         resultado["sin_raices"] += sum(1 for r in esperados if k[r] == 0)
@@ -170,7 +171,7 @@ def medir_mios(textos, casos=None, directa=DIR.entender):
     casos = CASOS if casos is None else casos
     raices = {i: MEM._raices(t) for i, t in enumerate(textos)}
     es_directa = {p: bool(directa(p)) for p, _ in casos}
-    resultado = {"recuerdos": len(textos), "raices_media": (sum(len(r) for r in raices.values()) / len(raices)) if raices else 0.0,
+    resultado: dict[str, Any] = {"recuerdos": len(textos), "raices_media": (sum(len(r) for r in raices.values()) / len(raices)) if raices else 0.0,
                  "cortos": sum(1 for r in raices.values() if len(r) <= 2), "peticiones": len(casos), "directas": sum(es_directa.values()), "reglas": []}
     alcanzados = set()
     for nombre, regla in REGLAS:
@@ -208,7 +209,7 @@ def principal(argv, salida=print, cargar=None):
         salida(T("Tus recuerdos: {n} (de media {r:.1f} raíces cada uno; {c} con 2 o menos). Solo números: no se muestra ningún texto.",
                  n=m["recuerdos"], r=m["raices_media"], c=m["cortos"]))
         salida(T("Peticiones de la tanda: {p}, de ellas {d} órdenes directas.", p=m["peticiones"], d=m["directas"]))
-        filas = [(T("regla"), T("peticiones que tocan algún recuerdo"), T("directas desactivadas"))]
+        filas: list[tuple] = [(T("regla"), T("peticiones que tocan algún recuerdo"), T("directas desactivadas"))]
         filas += [(T(r["regla"]), r["tocadas"], r["directas_desactivadas"]) for r in m["reglas"]]
         _tabla(filas, salida)
         salida(T("Recuerdos tuyos que ninguna petición de la tanda alcanza ni con 1 palabra: {s} de {n}.", s=m["sin_alcance"], n=m["recuerdos"]))

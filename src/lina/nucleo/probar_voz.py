@@ -160,9 +160,9 @@ def cargar(motor, modelo, procesador, calculo):
         raise RuntimeError(T("PyTorch no ve ninguna tarjeta gráfica"))
     m = whisper.load_model(modelo, device=procesador)
 
-    def transcribir(audio, idioma, pista):
+    def transcribir_whisper(audio, idioma, pista):
         return m.transcribe(audio, language=idioma, initial_prompt=pista or None, fp16=(procesador == "cuda"))["text"].strip()
-    return transcribir
+    return transcribir_whisper
 
 
 def _pista():

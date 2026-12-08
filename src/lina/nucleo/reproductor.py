@@ -19,7 +19,7 @@ from lina.nucleo import rutas as RUT
 from lina.nucleo.idioma import T
 
 ACCIONES = ("pausar", "reanudar", "siguiente", "anterior", "detener")
-_ORDENES_MPV = {"pausar": [["set_property", "pause", True]], "reanudar": [["set_property", "pause", False]], "siguiente": [["playlist-next"]],
+_ORDENES_MPV: dict[str, list[list]] = {"pausar": [["set_property", "pause", True]], "reanudar": [["set_property", "pause", False]], "siguiente": [["playlist-next"]],
                 "anterior": [["playlist-prev"]], "detener": [["quit"]], "vivo": [["get_property", "pause"]]}
 ESPERA_SEG = 1.5
 ESPERA_ARRANQUE_SEG = 30        # lo que puede tardar yt-dlp en encontrar la canción y mpv en empezar a sonar
@@ -173,7 +173,8 @@ def _sonar(mpv, ytdlp, objetivo, titulo, ruta, arranque_seg, reloj, dormir, extr
                                    stdin=descarga.stdout, stdout=registro_mpv, stderr=registro_mpv, start_new_session=True)
     except OSError as e:
         return False, T("No he podido arrancar mpv ({error}). No suena nada.", error=e), "arranque"
-    descarga.stdout.close()                                         # así, si mpv se cierra, yt-dlp se entera y termina
+    if descarga.stdout is not None:                                 # (con stdout=PIPE siempre lo hay)
+        descarga.stdout.close()                                     # así, si mpv se cierra, yt-dlp se entera y termina
     _guardar_pid(ruta, descarga.pid)
 
     def motivo():

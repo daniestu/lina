@@ -14,6 +14,7 @@ import sys
 import threading
 import wave
 from pathlib import Path
+from typing import Any
 
 INACTIVIDAD_SEG = 600          # sin frases durante tanto tiempo, el proceso se cierra y suelta la memoria de la voz
 ESPERA_CARGA_SEG = 90          # lo que puede tardar en cargar la voz la primera vez
@@ -58,14 +59,14 @@ def trabajador(entrada=None, salida=None, piper=None):
     if piper is None:
         import piper as piper_real
         piper = piper_real
-    voces = {}
+    voces: dict = {}
     for linea in entrada:
         try:
             pedido = json.loads(linea)
             if pedido.get("op") == "salir":
                 break
             sintetizar_con(piper, voces, pedido)
-            respuesta = {"ok": True}
+            respuesta: dict[str, Any] = {"ok": True}
         except Exception as e:                                       # cualquier fallo se cuenta, no mata el proceso
             respuesta = {"ok": False, "error": repr(e)[:200]}
         salida.write(json.dumps(respuesta) + "\n")
@@ -86,8 +87,8 @@ class PiperResidente:
     def __init__(self, orden=None, inactividad=INACTIVIDAD_SEG, espera_carga=ESPERA_CARGA_SEG, espera_frase=ESPERA_FRASE_SEG, log=print):
         self.orden = orden or [sys.executable, "-m", "lina.voz.piper_residente", "--trabajador"]
         self.inactividad, self.espera_carga, self.espera_frase, self.log = inactividad, espera_carga, espera_frase, log
-        self.proceso = None
-        self.respuestas = queue.Queue()
+        self.proceso: Any = None
+        self.respuestas: queue.Queue = queue.Queue()
         self.cerrojo = threading.RLock()
         self.temporizador = None
         self.fallos = 0
@@ -110,7 +111,7 @@ class PiperResidente:
         cola = self.respuestas
 
         def leer():
-            for linea in proceso.stdout:
+            for linea in proceso.stdout or ():                     # (con stdout=PIPE siempre lo hay)
                 cola.put(linea)
             cola.put(None)                                           # el proceso terminó
         threading.Thread(target=leer, daemon=True).start()

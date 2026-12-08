@@ -14,6 +14,7 @@ import shutil
 import subprocess
 import sys
 from pathlib import Path
+from typing import Any, Callable
 
 from lina import __version__
 from lina.escritorio import atajo as ATAJO
@@ -163,7 +164,8 @@ def _quitar_de_path(archivo, propio):
     if not archivo.exists():
         return T("{ruta} ya no existe", ruta=archivo)
     lineas = archivo.read_text(encoding="utf-8").split("\n")
-    salida, saltar = [], 0
+    salida: list = []
+    saltar = 0
     for linea in lineas:
         if linea == MARCA_PATH:
             saltar = 2                                           # la marca y la línea de export
@@ -296,7 +298,7 @@ def preparar(argv, ctx=None):
 def plan_de_desinstalacion(ctx, todo=False):
     """[(descripción, función)] de lo que se quitaría, según el manifiesto."""
     m = ctx.manifiesto
-    pasos = []
+    pasos: list[tuple[str, Callable[..., Any]]] = []
     if m.de("servicio"):
         ruta = Path(m.de("servicio")["ruta"])
         pasos.append((T("servicio de usuario ({ruta})", ruta=ruta), lambda ruta=ruta: _quitar_servicio(ctx, ruta)))

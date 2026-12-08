@@ -15,12 +15,18 @@ from lina.nucleo.registro import log
 from lina.nucleo import rutas as RUT
 from pathlib import Path
 import threading
-from typing import Any
+from typing import Any, TYPE_CHECKING
 import time
 
 
 
-class MixinPantalla:
+if TYPE_CHECKING:                                    # M5: lo que esta parte usa del Asistente completo, para mypy (al ejecutarse, nada)
+    from lina.nucleo.asistente_base import BaseAsistente as _Base
+else:
+    _Base = object
+
+
+class MixinPantalla(_Base):
     # Declarados (solo el tipo, sin valor) para mypy: el valor de partida está en asistente.TareaActual
     _n_captura: int
     imagen_del_turno: Any

@@ -16,9 +16,10 @@ import shutil
 import subprocess
 import time
 from pathlib import Path
+from typing import Any
 
 # Todo lo que cambia de una familia a otra. Las órdenes van SIN sudo.
-FAMILIAS = {
+FAMILIAS: dict[str, dict[str, Any]] = {
     "arch": {
         "gestor": "pacman",
         "instalar": ["pacman", "-S", "--noconfirm", "--needed", "--noprogressbar"],
@@ -167,7 +168,8 @@ def detectar(os_release=None, entorno=None, which=shutil.which):
 
 def nombres_reales(logicos, familia):
     """(paquetes_reales, sin_paquete): traduce nombres lógicos; los que no existen en esa familia van aparte."""
-    reales, faltan = [], []
+    reales: list = []
+    faltan: list = []
     for n in logicos:
         p = PAQUETES.get(n, {}).get(familia) if n in PAQUETES else n      # un nombre que no está en la tabla se toma tal cual
         (reales if p else faltan).append(p or n)
@@ -194,7 +196,10 @@ def faltan(logicos, familia=None, ejecutar=None):
     for n in logicos:
         real = PAQUETES.get(n, {}).get(fam, n) if n in PAQUETES else n
         c = consulta_instalado(real, fam)
-        if c and interpreta_instalado(*ejecutar(c), familia=fam) is not True:
+        if not c:
+            continue
+        codigo, salida = ejecutar(c)
+        if interpreta_instalado(codigo, salida, familia=fam) is not True:
             out.append(n)
     return out
 
@@ -614,7 +619,7 @@ _COPIAS = ("restic", "borg", "timeshift", "kopia", "rsnapshot")
 
 def detectar_opcionales(which=shutil.which):
     """{'steam': True, …}: qué módulos opcionales hay. Lo que no está se omite sin quejarse."""
-    out = {k: bool(v and which(v)) for k, v in OPCIONALES.items() if k != "copias"}
+    out: dict[str, Any] = {k: bool(v and which(v)) for k, v in OPCIONALES.items() if k != "copias"}
     out["copias"] = [c for c in _COPIAS if which(c)]
     return out
 

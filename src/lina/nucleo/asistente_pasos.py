@@ -17,6 +17,7 @@ from lina.nucleo import herramientas as H
 from lina.nucleo.idioma import T
 from lina.nucleo import ejecucion as EJ
 from lina.nucleo.registro import log
+from typing import TYPE_CHECKING
 
 # Herramientas que solo miran o ayudan a encontrar el camino: no forman parte de la receta
 EXPLORACION = {"buscar_ajuste_kde", "mirar_pantalla", "ver_pantalla", "observar_config", "buscar_clave_en_binarios", "ver_recetas", "ver_juegos", "ver_gasto",
@@ -64,7 +65,13 @@ def _parece_lectura(cmd):
     return bool(palabras & _VERBOS_DE_LEER) and not (palabras & _VERBOS_DE_CAMBIAR) and not re.search(r"[;&|<>`]|\$\(", cmd.replace("| grep", "").replace("| head", ""))
 
 
-class MixinPasos:
+if TYPE_CHECKING:                                    # M5: lo que esta parte usa del Asistente completo, para mypy (al ejecutarse, nada)
+    from lina.nucleo.asistente_base import BaseAsistente as _Base
+else:
+    _Base = object
+
+
+class MixinPasos(_Base):
     def _recetas_de_pasos_activas(self):
         from lina.nucleo import ajustes as AJ
         try:
@@ -221,7 +228,7 @@ class MixinPasos:
                     if ventana not in ("", "activa") and ventana not in re.sub(r"\W+", " ", frase.lower()):
                         return                                   # actúa sobre una ventana que la frase no nombra: depende de lo que hubiera abierto
                 efectos.append((i, n, {k: v for k, v in a.items() if isinstance(v, (str, int, float, bool))}, r, "", "sistema"))
-        seguidos = []
+        seguidos: list = []
         for e in efectos:
             if not seguidos or (seguidos[-1][1], seguidos[-1][2]) != (e[1], e[2]):
                 seguidos.append(e)
@@ -276,7 +283,7 @@ class MixinPasos:
         en que se aprendió otra, ni en modo privado, ni tras leer contenido de fuera. S9l: `receta` = la que se acaba de usar (con la IA o sin ella),
         que lo pide aunque en esta petición no se haya aprendido nada."""
         REC, ej = self._REC(), self.ejecutor
-        if REC is None or getattr(ej, "contaminado", "") or getattr(self, "modo_privado", False) or REC._en_privado():
+        if REC is None or getattr(ej, "contaminado", None) or getattr(self, "modo_privado", False) or REC._en_privado():
             return
         if receta is None and getattr(ej, "receta_turno", False):
             return

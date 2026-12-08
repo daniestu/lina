@@ -16,6 +16,7 @@ import shlex
 import subprocess
 import sys
 import threading
+from typing import Any
 
 _SALIDA = sys.stdout                      # lo único que va por aquí son mensajes del protocolo
 sys.stdout = sys.stderr                   # cualquier print suelto de las librerías va a stderr, no rompe el protocolo
@@ -96,7 +97,7 @@ def herramientas():
     return {t["nombre"]: t for t in lista}
 
 
-HERRAMIENTAS = None
+HERRAMIENTAS: Any = None
 
 
 def _tools_list():

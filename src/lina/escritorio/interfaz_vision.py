@@ -373,7 +373,7 @@ def calibrar():
     peor = 0
     for fx, fy in ((0.5, 0.5), (0.25, 0.3), (0.75, 0.7)):
         objetivo = (int(x0 + fx * w), int(y0 + fy * h))
-        traza = []
+        traza: list = []
         ok, det = mover_puntero(*objetivo, traza=traza)
         real = posicion_puntero() or (0, 0)
         err = max(abs(real[0] - objetivo[0]), abs(real[1] - objetivo[1]))

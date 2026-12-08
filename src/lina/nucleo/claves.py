@@ -215,7 +215,7 @@ def borrar(nombre, ejecutar=subprocess.run):
 
 def migrar_a_llavero(ejecutar=subprocess.run):
     """Pasa al llavero las claves que estén en archivos. Devuelve [(nombre, movida)]. Solo borra el archivo si la clave se lee bien del llavero."""
-    hechas = []
+    hechas: list = []
     if not llavero_disponible(ejecutar):
         return hechas
     nombres = list(CONOCIDAS) + _nombres_en_archivo_mcp()

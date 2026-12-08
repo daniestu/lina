@@ -16,12 +16,13 @@ import shutil
 import sqlite3
 import time
 from pathlib import Path
+from typing import Any
 
 from lina.nucleo import comandos
 
 _HOME = Path.home()
 _TTL = 60
-_cache = {"t": 0.0, "datos": []}
+_cache: dict[str, Any] = {"t": 0.0, "datos": []}
 
 _NO_SON_JUEGOS = re.compile(r"^(proton\b|steam linux runtime|steamworks common|steam controller configs|steamvr\b|steam 360 video)", re.I)
 _ID_VALIDO = re.compile(r"[A-Za-z0-9_.-]{1,80}")

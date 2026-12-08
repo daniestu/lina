@@ -17,6 +17,7 @@ import subprocess
 import sys
 import time
 from pathlib import Path
+from typing import Any
 
 from lina.nucleo import raiz as RAIZ
 from lina.nucleo import rutas as RUT
@@ -25,7 +26,7 @@ from lina.nucleo.idioma import N_, T
 AYUDANTE_PAQUETE = RUT.PAQUETE / "datos" / "privilegios" / "lina-instalar"
 FRASE_TOTAL = N_("DAR ACCESO TOTAL")
 COMPROBAR = False                      # asistente.main() lo activa: solo entonces las órdenes con sudo se adaptan al nivel que haya
-_cache = {"cuando": 0.0, "nivel": None}
+_cache: dict[str, Any] = {"cuando": 0.0, "nivel": None}
 
 
 # ----------------------------------------------------------------------------------------------------------------------

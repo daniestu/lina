@@ -20,6 +20,7 @@ import shutil
 import subprocess
 import time
 import unicodedata
+from typing import Any
 from lina.escritorio import sesion as SES
 from lina.nucleo import rutas as RUT
 
@@ -583,7 +584,7 @@ _BT_TIPOS = {            # lo que se dice → los iconos que BlueZ da a ese tipo
 def _bt_info(mac):
     """{'icono', 'bateria'} de un dispositivo según `bluetoothctl info`."""
     rc, out = ej(["bluetoothctl", "info", mac], timeout=6)
-    info = {"icono": "", "bateria": None}
+    info: dict[str, Any] = {"icono": "", "bateria": None}
     if rc != 0:
         return info
     m = re.search(r"Icon:\s*(\S+)", out)
@@ -1064,7 +1065,7 @@ def leer_audio():
     rc, out = ej(["wpctl", "status"], timeout=8)
     if rc != 0:
         return None, f"No puedo leer el audio ({out[:120]}). ¿PipeWire/WirePlumber en marcha?"
-    res = {"Sinks": [], "Sources": [], "Streams": []}
+    res: dict[str, list] = {"Sinks": [], "Sources": [], "Streams": []}
     seccion, ind_stream = None, None
     for linea in out.splitlines():
         m = _SECCION.search(linea)
@@ -1140,6 +1141,7 @@ def planificar_audio(args):
         tipo, x, error = _elegir_audio(a, objetivo, preferir=("Sinks", "Streams", "Sources") if accion != "entrada_por_defecto" else ("Sources",))
     if error:
         return {"error": error}
+    assert x is not None                                         # sin error, siempre hay elemento (_elegir_audio)
     ref = x["id"]
     if accion == "salida_por_defecto" or accion == "entrada_por_defecto":
         if tipo not in {"Sinks", "Sources"}:
@@ -1457,8 +1459,7 @@ def motivo_critico(t, con_sudo=False, pantallas=None):
             return "ejecuta un script dentro del escritorio (KWin o Plasma), que puede hacer casi cualquier cosa"
         return None
     if base == "kscreen-doctor":
-        quita = [re.match(r"output\.([^.]+)\.disable$", x) for x in a]
-        quita = {m.group(1) for m in quita if m}
+        quita = {m.group(1) for x in a if (m := re.match(r"output\.([^.]+)\.disable$", x))}
         if quita:
             pantallas = pantallas if pantallas is not None else (leer_pantallas()[0] or [])
             quedan = [o for o in pantallas if o["activa"] and o["nombre"] not in quita]

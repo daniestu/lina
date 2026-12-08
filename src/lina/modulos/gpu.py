@@ -19,6 +19,7 @@ import subprocess
 import sys
 import time
 from pathlib import Path
+from typing import Any
 
 from lina.nucleo import rutas as RUT
 
@@ -80,7 +81,7 @@ def detectar(raiz=None):
     return gpus
 
 
-_cache = {"t": 0.0, "gpus": []}
+_cache: dict[str, Any] = {"t": 0.0, "gpus": []}
 
 
 def hay(raiz=None):
@@ -157,7 +158,7 @@ def _leer_amd(gpu):
 
 def _leer_intel(gpu):
     t = Path(gpu["ruta"])
-    r = {"temp_c": None, "uso_pct": None, "vram_usada_mb": None, "vram_total_mb": None, "potencia_w": None, "limite_w": None, "frec_mem_mhz": None}
+    r: dict[str, Any] = {"temp_c": None, "uso_pct": None, "vram_usada_mb": None, "vram_total_mb": None, "potencia_w": None, "limite_w": None, "frec_mem_mhz": None}
     r["frec_gpu_mhz"] = _num(t / "gt_act_freq_mhz") or _num(t / "gt_cur_freq_mhz") or _num(t / "gt/gt0/rps_act_freq_mhz")
     maxima = _num(t / "gt_max_freq_mhz") or _num(t / "gt/gt0/rps_max_freq_mhz")
     motivos = []

@@ -433,7 +433,7 @@ def escuchar_mandos(al_pulsar, mantener=None):
             al_pulsar()
 
     def vigilar(mando):
-        estado = {"desde": None, "otro": False, "segundos": 0.0, "temporizador": None}
+        estado: dict[str, Any] = {"desde": None, "otro": False, "segundos": 0.0, "temporizador": None}
 
         def vencido(inicio):
             if estado["desde"] == inicio and not estado["otro"]:

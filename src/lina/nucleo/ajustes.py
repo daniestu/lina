@@ -13,6 +13,7 @@ import os
 import re
 import tomllib
 from pathlib import Path
+from typing import Any
 
 from lina.nucleo import rutas as RUT
 
@@ -456,7 +457,7 @@ def migrar(carpeta=None, log=print):
 # ----------------------------------------------------------------------------------------------------------------------
 # Instancia compartida
 # ----------------------------------------------------------------------------------------------------------------------
-_instancia = {"ajustes": None, "ruta": None}
+_instancia: dict[str, Any] = {"ajustes": None, "ruta": None}
 
 
 def solo_lectura():

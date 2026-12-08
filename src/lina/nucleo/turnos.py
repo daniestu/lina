@@ -163,7 +163,7 @@ def pregunta_por_lo_anterior(texto):
 
 def hechos_de_peticion(acciones, es_lectura, peticion="", maximo=6):
     """Lo que consta que pasó en una petición, escrito por el código: cada herramienta con su resultado (las iguales seguidas, juntas). Solo datos."""
-    lineas = []
+    lineas: list = []
     for nombre, args, resultado in acciones or []:
         if nombre in HERRAMIENTAS_META:
             continue
@@ -370,7 +370,8 @@ def direcciones_que_abre(comando):
 
 def _segmentos(fichas):
     """Las órdenes de una línea ya partida en fichas (separadas por ;, &&, |…), sin nohup, setsid, env ni exec delante."""
-    segmentos, actual = [], []
+    segmentos = []
+    actual: list = []
     for f in fichas:
         if f and all(c in "();<>|&" for c in f):
             segmentos.append(actual)

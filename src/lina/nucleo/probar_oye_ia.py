@@ -13,6 +13,7 @@ import time
 from difflib import SequenceMatcher
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 
 from lina.nucleo import directas as DIR
 from lina.nucleo.idioma import T
@@ -163,7 +164,8 @@ def por_codigo(A, a, texto):
     `Asistente._atender`, y solo se les pregunta (entienden, no hacen)."""
     if A is None:
         return ""
-    mod = lambda nombre: getattr(A, nombre, None)
+    def mod(nombre) -> Any:
+        return getattr(A, nombre, None)
     for cual, mirar in (("tope de gasto", lambda: mod("PRES").entender_tope(texto) is not None),
                         ("bloqueo", lambda: mod("H").destruccion_total(texto)),
                         ("manos libres", lambda: mod("ML") and mod("ML").entender_orden(texto)),
@@ -243,7 +245,7 @@ def aplicar(datos, juez, referencias, salida=print):
 
 def resumen(filas):
     """{forma: (sí, revisar, n)}."""
-    salida = {}
+    salida: dict = {}
     for f in filas:
         s, r, n = salida.get(f["forma"], (0, 0, 0))
         salida[f["forma"]] = (s + (f.get("ia") == T("sí")), r + (f.get("ia") == T("revisar")), n + 1)

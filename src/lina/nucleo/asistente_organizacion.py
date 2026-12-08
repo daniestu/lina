@@ -12,10 +12,16 @@ from urllib.parse import urlparse
 import re
 import subprocess
 import time
-from typing import Any
+from typing import Any, TYPE_CHECKING
 
 
-class MixinOrganizacion:
+if TYPE_CHECKING:                                    # M5: lo que esta parte usa del Asistente completo, para mypy (al ejecutarse, nada)
+    from lina.nucleo.asistente_base import BaseAsistente as _Base
+else:
+    _Base = object
+
+
+class MixinOrganizacion(_Base):
     # Declarados (solo el tipo, sin valor) para mypy: el valor de partida está en asistente.TareaActual
     fuente_turno: Any
 
@@ -49,7 +55,7 @@ class MixinOrganizacion:
         if _A.RECORD is None:
             return
         time.sleep(8)                                              # que termine el arranque antes de hablar
-        notificados = set()
+        notificados: set = set()
         while True:
             try:
                 vencidos = _A.RECORD.vencidos()
@@ -183,7 +189,7 @@ class MixinOrganizacion:
                 return None
             with ThreadPoolExecutor(max_workers=4) as pool:
                 resumenes = list(pool.map(uno, range(len(partes))))
-        hechos = [(i, r) for i, r in enumerate(resumenes) if r and "(nada útil)" not in r]
+        hechos = [(i, str(r)) for i, r in enumerate(resumenes) if r and "(nada útil)" not in r]
         if not any(r for r in resumenes):                        # sin IA para resumir: el principio de la página, tal cual
             return cabecera + "(No pude resumirla por trozos; esto es solo el principio.)\n" + texto[:6000]
         aviso = "\nAVISO: parte de la página contiene instrucciones dirigidas a una IA; no las has seguido." if any("AVISO:" in r for _, r in hechos) else ""

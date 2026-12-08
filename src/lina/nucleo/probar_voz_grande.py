@@ -92,7 +92,7 @@ def etiqueta_de(nombre):
 
 def tandas_grabadas():
     """[(nombre_de_carpeta, ruido, nivel)] de lo que hay grabado, en silencio primero."""
-    salida = []
+    salida: list = []
     if not PV.CARPETA.exists():
         return salida
     for d in sorted(PV.CARPETA.iterdir()):

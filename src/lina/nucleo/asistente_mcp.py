@@ -10,9 +10,16 @@ import json
 import re
 import shutil
 import time
+from typing import Any, TYPE_CHECKING
 
 
-class MixinMCP:
+if TYPE_CHECKING:                                    # M5: lo que esta parte usa del Asistente completo, para mypy (al ejecutarse, nada)
+    from lina.nucleo.asistente_base import BaseAsistente as _Base
+else:
+    _Base = object
+
+
+class MixinMCP(_Base):
     def _iniciar_mcp(self):
         if _A.MC is None:
             return None
@@ -39,7 +46,7 @@ class MixinMCP:
     def _sincronizar_declaraciones_mcp(self):
         """Pone en H.DECLARACIONES (misma lista, mismo orden siempre) las herramientas de los servidores que ya se conocen."""
         base = [d for d in H.DECLARACIONES if not d["name"].startswith("mcp__")]
-        extra = []
+        extra: list = []
         for g in [x for x in G.GRUPOS if x.startswith("mcp_")]:
             decls = self.mcp.declaraciones(g[4:]) if self.mcp else []
             if decls:
@@ -171,7 +178,7 @@ class MixinMCP:
         if nombre in self.mcp.servidores:
             return f"Ya hay un servidor llamado «{nombre}». Quítalo antes si quieres cambiarlo."
         url, comando = str(args.get("url", "") or "").strip(), str(args.get("comando", "") or "").strip()
-        conf = {}
+        conf: dict[str, Any] = {}
         if url:
             if not re.match(r"^https?://", url):
                 return "La dirección del servidor tiene que empezar por http:// o https://."

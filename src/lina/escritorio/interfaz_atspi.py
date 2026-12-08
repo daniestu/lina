@@ -19,6 +19,7 @@ import threading
 import time
 import unicodedata
 import warnings
+from typing import Any
 
 warnings.filterwarnings("ignore")                                           # los avisos de «deprecated» de PyGObject no importan
 
@@ -228,7 +229,9 @@ def seleccion():
     if not elegida:
         return {"error": msg}
     _, _, app, frame, _ = elegida
-    nombres, carpetas, escrita = [], [], ""
+    nombres: list = []
+    carpetas: list = []
+    escrita = ""
     pila, nodos = [(frame, 0)], 0
     while pila:
         acc, prof = pila.pop()
@@ -337,7 +340,9 @@ def accion_contexto(a):
     acc, app, frame, err = destino(a)
     if err:
         return {"error": err}
-    textos, pila, n = [], [frame], 0
+    textos: list = []
+    pila = [frame]
+    n = 0
     while pila and n < 1500 and len(textos) < 30:
         x = pila.pop(0)
         n += 1
@@ -399,7 +404,7 @@ def accion_pulsar(a):
     if idx is None:
         return {"error": f"«{nombre(acc)}» no tiene una acción de pulsar por accesibilidad (acciones: {acciones(acc) or 'ninguna'}). Prueba con la tecla o con la captura de pantalla."}
     antes = instantanea()
-    hecho = {"ok": False}
+    hecho: dict[str, Any] = {"ok": False}
 
     def lanzar():
         try:

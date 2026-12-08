@@ -77,7 +77,8 @@ def vram_whisper_mb():
 def cargar_whisper(log=print, fabrica=None, elegir=None):
     """Carga Whisper como toca. Si la tarjeta falla al cargar, vuelve a `small` en la CPU y lo cuenta: poder hablar con Lina pesa más que ir rápido."""
     if fabrica is None:
-        from faster_whisper import WhisperModel as fabrica
+        from faster_whisper import WhisperModel
+        fabrica = WhisperModel
     modelo, proc, calculo, motivo, _ = (elegir or elegir_whisper)()
     log(f"Cargando Whisper ({modelo}, {'tarjeta gráfica' if proc == 'cuda' else 'CPU'}): {motivo}...")
     _en_tarjeta["mb"] = 0
@@ -101,7 +102,8 @@ def fallo_de_libreria(e):
 def pasar_a_cpu(log=print, fabrica=None):
     """Whisper `small` en la CPU, para cuando la tarjeta no puede transcribir: poder hablar con Lina pesa más que ir rápido."""
     if fabrica is None:
-        from faster_whisper import WhisperModel as fabrica
+        from faster_whisper import WhisperModel
+        fabrica = WhisperModel
     _en_tarjeta["mb"] = 0
     log(f"Whisper: la tarjeta no puede transcribir (le faltan librerías de NVIDIA); paso a «{MODELO_WHISPER}» en la CPU. Arréglalo con  lina modelos gpu")
     return fabrica(MODELO_WHISPER, device="cpu", compute_type="int8")
@@ -162,7 +164,7 @@ def estado(descargar=None):
 
 def asegurar_todo(log=print, descargar=None, simular=False):
     """Whisper y la voz elegida. Devuelve (todo_listo, [problemas])."""
-    problemas = []
+    problemas: list = []
     if simular:
         log(f"[simulación] descargaría Whisper «{MODELO_WHISPER}» y la voz elegida en tu configuración")
         return True, problemas

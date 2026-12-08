@@ -14,6 +14,7 @@ import os
 import sys
 import urllib.request
 from pathlib import Path
+from typing import Any
 
 from lina.nucleo import ajustes as AJ
 from lina.nucleo import idioma as IDI
@@ -26,7 +27,7 @@ REVISION = "9df7583dc899c8f5ecaaebf1120a9fd1911e8009"
 BASE = "https://huggingface.co/rhasspy/piper-voices/resolve/" + REVISION
 
 # idioma -> nombre de la voz -> {modelo de Piper, carpeta en el repositorio de voces, hablante (si el modelo tiene varios), descripción}
-CATALOGO = {
+CATALOGO: dict[str, dict[str, Any]] = {
     "es": {
         "es_MX-claude-high": {"modelo": "es_MX-claude-high", "carpeta": "es/es_MX/claude/high", "locutor": None,
                               "descripcion": "Claude · México · calidad alta · femenina (por defecto)"},

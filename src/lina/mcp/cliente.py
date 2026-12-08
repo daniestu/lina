@@ -28,6 +28,7 @@ import time
 from pathlib import Path
 
 import requests
+from typing import Any
 from lina.nucleo import claves as CL
 from lina.nucleo import rutas as RUT
 
@@ -134,7 +135,7 @@ def limpiar_esquema(e, profundidad=0):
     if e.get("description"):
         salida["description"] = limpio(e["description"], 300)
     if tipo == "object":
-        props = e.get("properties") if isinstance(e.get("properties"), dict) else {}
+        props = e["properties"] if isinstance(e.get("properties"), dict) else {}
         salida["properties"] = {str(k)[:60]: limpiar_esquema(v, profundidad + 1) for k, v in list(props.items())[:40]}
         req = [r for r in (e.get("required") or []) if r in salida["properties"]]
         if req:
@@ -194,12 +195,12 @@ class _Stdio:
             env[str(k)] = expandir(v)
         cwd = expandir(conf["cwd"]) if conf.get("cwd") else None
         try:
-            self.p = subprocess.Popen(orden, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env, cwd=cwd, start_new_session=True)
+            self.p: Any = subprocess.Popen(orden, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env, cwd=cwd, start_new_session=True)
         except OSError as e:
             raise ErrorMcp(f"No he podido arrancar el servidor {nombre}: {e.strerror or e}")
         self.nombre = nombre
         self.pendientes = {}
-        self.cola_mensajes = queue.Queue()
+        self.cola_mensajes: queue.Queue = queue.Queue()
         self.stderr = []
         self.lock = threading.Lock()
         self.alta = threading.Lock()
@@ -245,7 +246,7 @@ class _Stdio:
                 raise ErrorMcp(f"El servidor {self.nombre} se ha cerrado." + self._pista())
 
     def peticion(self, msg, timeout):
-        q = queue.Queue()
+        q: queue.Queue = queue.Queue()
         self.pendientes[msg["id"]] = q
         try:
             self.enviar(msg)
@@ -312,7 +313,7 @@ class _Http:
     def _mensajes(self, r):
         tipo = (r.headers.get("Content-Type") or "").split(";")[0].strip().lower()
         if tipo == "text/event-stream":
-            datos = []
+            datos: list = []
             for linea in r.iter_lines(decode_unicode=True):
                 if linea is None:
                     continue
@@ -375,7 +376,7 @@ class _Http:
 class Servidor:
     def __init__(self, nombre, conf):
         self.nombre, self.conf = nombre, conf
-        self.t = None
+        self.t: Any = None
         self.herramientas = []                  # tal como las manda el servidor
         self.cambio_lista = False
         self.ultimo_uso = 0.0
@@ -442,7 +443,7 @@ class Servidor:
     def refrescar(self):
         herramientas, cursor = [], None
         for _ in range(10):
-            params = {"cursor": cursor} if cursor else {}
+            params: dict = {"cursor": cursor} if cursor else {}
             r = self.t.peticion({"jsonrpc": "2.0", "id": self._siguiente(), "method": "tools/list", "params": params}, 30)
             if "error" in r:
                 raise ErrorMcp(f"No he podido pedir las herramientas de {self.nombre}: {limpio(r['error'].get('message'), 150)}")
@@ -672,7 +673,7 @@ def config_servidor_propio():
     """(dict para Claude Desktop, texto TOML para Codex, comando de Claude Code) con las rutas reales de esta instalación."""
     import shlex
     import sys
-    entrada = {"command": sys.executable, "args": ["-m", "lina.mcp.servidor"]}
+    entrada: dict[str, Any] = {"command": sys.executable, "args": ["-m", "lina.mcp.servidor"]}
     toml = f'[mcp_servers.lina]\ncommand = "{entrada["command"]}"\nargs = ["-m", "lina.mcp.servidor"]\n'
     return entrada, toml, "claude mcp add lina -- " + shlex.join([entrada["command"]] + entrada["args"])
 
