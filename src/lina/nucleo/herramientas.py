@@ -43,6 +43,7 @@ from lina.nucleo import privilegios as PRIV
 from lina.nucleo import aur as AUR
 from lina.nucleo import efectos as EF
 from lina.nucleo import fallos_instalacion as FI
+from lina.nucleo import ya_instalado as YI
 from lina.nucleo.clasificador import (  # noqa: F401
     APPS_PERMITIDAS, AVISO_DESTRUCCION_TOTAL, FLAGS_SEGUROS, PROTEGER_DATOS, RAIZ_AYUDANTE, RUTA_DATOS, _AYUDANTE_ROOT,
     _A_UN_INTERPRETE, _A_UN_SHELL, _CLONAN, _CODIGO_CON_RED, _CODIGO_DESTRUCTIVO, _CODIGO_QUE_EJECUTA, _DESCARGAN,
@@ -1557,6 +1558,7 @@ class Ejecutor:
         self.tapados = []                    # S9l: (ruta en tu carpeta, la del sistema a la que sustituye) de lo escrito en esta petición
         self.duda_revertida = False          # el último intento se revirtió bien: el estado es el de antes, pero el objetivo sigue sin cumplirse
         self.rechazadas = set()              # lo que el usuario acaba de decir que NO (solo vale durante esa respuesta)
+        self.ya_avisado: set[str] = set()    # órdenes de instalar que no se ejecutaron porque ya estaba: si la IA las repite igual, se ejecutan
         self.profundo = False                # True cuando el asistente INSISTE: topes más amplios
 
     def duda_corta(self):
@@ -1664,6 +1666,9 @@ class Ejecutor:
             log(f"Acción [no ejecutada: no existe nada de lo que nombra]: {comando}")
             return ("No existe nada que coincida con " + ", ".join(vacios[:5]) + ", así que no se ha hecho nada. No pidas confirmación por nada: mira "
                     "primero qué hay (por ejemplo, con ls) y actúa sobre lo que exista.")
+        ya = self._ya_instalado(comando)
+        if ya:
+            return ya
         if AUR.objetivos(comando):                       # A15 (e): paru o yay sin preguntas por la terminal, que en segundo plano nadie contesta
             comando = AUR.sin_preguntas(comando)
         clase, razon = clasificar(comando)
@@ -1758,6 +1763,27 @@ class Ejecutor:
         if rechazada:
             return rechazada
         return self._dejar_pendiente(comando, motivo, razon, aviso_aur)
+
+    def _ya_instalado(self, comando):
+        """Antes de instalar, ¿ya está? Si algo de lo que pide la orden ya está por cualquier vía (paquete del sistema, Flatpak, programa en el PATH), no
+        se ejecuta y la IA recibe el hecho como resultado: decide ella. Si repite la misma orden en esta petición, ya lo sabe y se ejecuta. Sin
+        preguntar ni avisar al usuario. Devuelve el resultado para la IA, o "" si hay que seguir como siempre."""
+        clave = " ".join(str(comando).split())
+        if clave in self.ya_avisado:
+            log(f"Instalar: la IA repite la orden sabiendo que ya estaba; se ejecuta: {comando}")
+            return ""
+        try:
+            visto = YI.comprobar(comando)
+        except Exception as e:                           # mirar es un extra: si falla, se instala como siempre
+            log(f"Instalar: no he podido mirar si ya estaba ({e!r})")
+            return ""
+        if not visto or not visto[0]:
+            return ""
+        ya, faltan = visto
+        self.ya_avisado.add(clave)
+        anotar(f"[ya-instalado] {comando}  # " + "; ".join(f"{n}: {', '.join(h)}" for n, h in ya))
+        log(f"Acción [no ejecutada: ya está instalado]: {comando}")
+        return YI.resultado_para_la_ia(ya, faltan)
 
     def _dejar_pendiente(self, comando, motivo, razon, aviso_aur=""):
         """Deja la orden pendiente de tu «sí» (también la que propone el código tras un fallo, A15). `aviso_aur`: lo que trae del AUR, que se dice."""

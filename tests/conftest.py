@@ -113,6 +113,14 @@ def _registro_sin_modo_privado():
 
 
 @pytest.fixture(autouse=True)
+def _sin_mirar_lo_instalado_de_verdad(monkeypatch):
+    """Ninguna prueba mira lo que hay instalado en el equipo que las corre (pacman, flatpak, el PATH): saldría distinto en cada máquina. Las que
+    prueban «¿ya está?» le pasan sus propios hechos (tests/test_ya_instalado.py)."""
+    from lina.nucleo import ya_instalado
+    monkeypatch.setattr(ya_instalado, "comprobar", lambda *a, **k: None)
+
+
+@pytest.fixture(autouse=True)
 def _sin_aur_de_verdad(monkeypatch):
     """A15: ninguna prueba consulta el AUR de verdad (las que lo prueban le pasan su propio `http`)."""
     from lina.nucleo import aur
