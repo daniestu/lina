@@ -5,6 +5,7 @@ from datetime import datetime
 
 import pytest
 
+from lina.nucleo import ejecucion as EJ
 from lina.nucleo import texto as T
 
 
@@ -42,7 +43,8 @@ def test_admite_duda_y_afirma_hecho():
 
 def test_estado_de_resultado():
     assert T.estado_de_resultado("código de salida: 0") == "terminó bien"
-    assert T.estado_de_resultado("PREPARADO, NO EJECUTADO: todavía no") is None
+    assert T.estado_de_resultado(EJ.Resultado("PREPARADO, NO EJECUTADO: todavía no", preparado=True)) is None
+    assert T.estado_de_resultado("PREPARADO, NO EJECUTADO: todavía no") == "hecho"     # M4: el texto solo no lo hace preparado
 
 
 def test_plano_simple_quita_acentos_y_mayusculas():

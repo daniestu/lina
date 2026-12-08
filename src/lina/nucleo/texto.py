@@ -158,7 +158,7 @@ def estado_de_resultado(resultado):
         return "sigue en segundo plano y te avisaré al terminar"
     if r.startswith("BLOQUEADO"):
         return "no se hizo: está bloqueado"
-    if r.startswith("PREPARADO"):
+    if EJ.esta_preparado(resultado):
         return None                                       # queda pendiente: se cuenta aparte
     if r.startswith(("No se pudo", "No he podido", "La herramienta ha fallado", "Falta ", "No hay ")):
         return "falló"

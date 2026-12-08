@@ -1756,7 +1756,7 @@ class Ejecutor:
     def _dejar_pendiente(self, comando, motivo, razon, aviso_aur=""):
         """Deja la orden pendiente de tu «sí» (también la que propone el código tras un fallo, A15). `aviso_aur`: lo que trae del AUR, que se dice."""
         if any(x["comando"] == comando for x in self.pendientes):
-            return MENSAJE_PREPARADO
+            return EJ.Resultado(MENSAJE_PREPARADO, preparado=True)
         if len(self.pendientes) >= MAX_PENDIENTES:
             return "Hay demasiadas acciones pendientes. Pide confirmación de las que hay antes de preparar más."
         nota = getattr(self, "_nota_pendiente", None)
@@ -1766,9 +1766,9 @@ class Ejecutor:
         self.t_pendiente = time.time()
         con_sudo = T(" (con permisos de administrador)") if re.search(r"\bsudo\b", comando) else ""
         notificar(T("Asistente: pendiente de tu confirmación") + con_sudo, f"{comando}\n" + T("(Motivo: {razon})", razon=razon) + (f"\n{aviso_aur}" if aviso_aur else ""))
-        return (MENSAJE_PREPARADO + f" Se pide confirmación porque {razon}. Explícaselo al usuario."
-                + (f" Antes de pedirle el «sí», dile también esto, tal cual: «{aviso_aur}»" if aviso_aur else "")
-                + (f" {nota[1]}" if nota and nota[1] else ""))
+        return EJ.Resultado(MENSAJE_PREPARADO + f" Se pide confirmación porque {razon}. Explícaselo al usuario."
+                            + (f" Antes de pedirle el «sí», dile también esto, tal cual: «{aviso_aur}»" if aviso_aur else "")
+                            + (f" {nota[1]}" if nota and nota[1] else ""), preparado=True)
 
     def _sustituir_pendientes(self, comando, resultado):
         """S9k: si una orden sin «sí» (reversible e inocua) acaba de escribir bien los mismos archivos que una pendiente de persistencia, la pendiente ya
@@ -2076,7 +2076,7 @@ class Ejecutor:
             anotar(f"[confirmar] {descripcion}")
             if avisar_escritorio:
                 notificar(T("Asistente: pendiente de tu confirmación"), descripcion)
-        return MENSAJE_PREPARADO + f" Se pide confirmación porque {razon}. Explícaselo al usuario."
+        return EJ.Resultado(MENSAJE_PREPARADO + f" Se pide confirmación porque {razon}. Explícaselo al usuario.", preparado=True)
 
     def exige_cantidad(self):
         """¿Alguna de las acciones pendientes puede costar dinero? Entonces el «sí» debe ir con una cantidad."""
@@ -2329,7 +2329,7 @@ class Ejecutor:
         if not plan.get("comando"):
             return plan.get("texto", "(sin datos)")
         resultado = self.herramienta({"comando": plan["comando"], "motivo": plan.get("motivo", nombre)})
-        if MENSAJE_PREPARADO in str(resultado) or str(resultado).startswith(("BLOQUEADO", "TOPE ALCANZADO")):
+        if EJ.esta_preparado(resultado) or str(resultado).startswith(("BLOQUEADO", "TOPE ALCANZADO")):
             return resultado
         time.sleep(plan.get("espera", 0.3))
         try:
@@ -2339,7 +2339,8 @@ class Ejecutor:
         if plan.get("previo") is not None:
             SIS._guardar_previo(plan["previo"])
         apuntada = self._receta_automatica(nombre, args or {}, plan, resultado, real)
-        return str(resultado) + ("\nCOMPROBADO AHORA: " + real if real else "") + (" (Se guardará como receta solo si al final se confirma que lo pedido está cumplido.)" if apuntada else "")
+        return EJ.Resultado(str(resultado) + ("\nCOMPROBADO AHORA: " + real if real else "")
+                            + (" (Se guardará como receta solo si al final se confirma que lo pedido está cumplido.)" if apuntada else ""), comprobado=bool(real))
 
     def _receta_automatica(self, nombre, args, plan, resultado, real):
         """Un ajuste cambiado con una herramienta de sistema y COMPROBADO en el estado real se apunta solo como receta."""
@@ -2686,7 +2687,7 @@ class Ejecutor:
         if orden:
             r = self._dejar_pendiente(f"{orden} && {comando}", T("actualizar el sistema y volver a intentar: {motivo}", motivo=motivo),
                                       T("actualiza todo el sistema antes de volver a instalar"))
-            preparada = r.startswith(MENSAJE_PREPARADO)
+            preparada = EJ.esta_preparado(r)
         return T("Ha fallado {motivo}: {porque}.", motivo=motivo, porque=porque), preparada
 
 

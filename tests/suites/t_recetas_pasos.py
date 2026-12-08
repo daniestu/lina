@@ -7,6 +7,7 @@ from unittest.mock import MagicMock
 for m in ("sounddevice", "faster_whisper"):
     sys.modules[m] = MagicMock()
 from lina.nucleo import asistente as A
+from lina.nucleo import ejecucion as EJ
 from lina.nucleo import herramientas as H
 from lina.nucleo import recetas as R
 from lina.nucleo import tiempos as TIE
@@ -20,6 +21,8 @@ def ok(c, m):
 CAMBIAR = "gsettings set org.gnome.desktop.privacy disable-camera true"
 LEER = "gsettings get org.gnome.desktop.privacy disable-camera"
 CRITICO = "sudo -n modprobe -r uvcvideo"
+PREPARADO = EJ.Resultado(H.MENSAJE_PREPARADO, preparado=True)                  # M4: lo preparado lo dice quien lo prepara, no el texto
+VOLUMEN_COMPROBADO = EJ.Resultado("código de salida: 0 (0 s)\n\nCOMPROBADO AHORA: Altavoces: Volume: 0.40", comprobado=True)
 
 class Ejec:
     """Ejecutor falso: devuelve lo que diga `respuestas[comando]` (por defecto, éxito) y apunta las llamadas."""
@@ -33,7 +36,7 @@ class Ejec:
         self.llamadas.append(c)
         if c in self.respuestas:
             r = self.respuestas[c]
-            if r is H.MENSAJE_PREPARADO:
+            if EJ.esta_preparado(r):
                 self.pendientes.append({"comando": c})
             return r
         return "código de salida: 0 (0 s)\n\n" + ("true" if c == LEER else "")
@@ -41,7 +44,7 @@ class Ejec:
         self.llamadas.append(("abrir_app", nombre)); return "Abierto «Firefox»."
     def sistema(self, nombre, args):
         self.llamadas.append((nombre, dict(args)))
-        return "código de salida: 0 (0 s)\n\nCOMPROBADO AHORA: Altavoces: Volume: 0.40"
+        return VOLUMEN_COMPROBADO
     def cancelar(self, rechazar=False):
         self.cancelado += 1; self.pendientes = []
 
@@ -175,7 +178,7 @@ ok(r is None and ej.llamadas == [] and "ya no es válida" in a._nota_pasos, f"bl
 limpiar(); a = asistente(Ejec()); a.historial = [{"rol": "user", "texto": "desactiva la cámara"}, {"rol": "model", "texto": "¿Lo hago?"}]
 terminar(a, "sí", [cmd(CRITICO), cmd("lsmod | grep uvcvideo", "uvcvideo 114688 0")])
 terminar(a, "sí", [cmd(CRITICO), cmd("lsmod | grep uvcvideo", "uvcvideo 114688 0")])
-ej = Ejec({CRITICO: H.MENSAJE_PREPARADO}); a = asistente(ej)
+ej = Ejec({CRITICO: PREPARADO}); a = asistente(ej)
 r = repetir(a, "desactiva la cámara")
 ok(r and r[0].startswith("Esto necesita tu confirmación") and r[0].endswith("¿Lo hago?") and ej.pendientes and ej.cancelado == 0 and ej.llamadas == [CRITICO],
    f"crítico: {r} {ej.pendientes} {ej.llamadas}")
@@ -184,7 +187,7 @@ ok(a.historial[-1]["texto"].endswith("?"), "la pregunta queda en el historial pa
 # ---- con número: se repite con el valor nuevo y la herramienta de sistema que comprueba
 limpiar()
 a = asistente(Ejec())
-acc = [("audio", {"accion": "volumen", "valor": "40"}, "código de salida: 0 (0 s)\n\nCOMPROBADO AHORA: Altavoces: Volume: 0.40")]
+acc = [("audio", {"accion": "volumen", "valor": "40"}, VOLUMEN_COMPROBADO)]
 terminar(a, "pon el volumen al 40", acc)
 ej = Ejec(); a = asistente(ej)
 r = repetir(a, "pon el volumen al 70")
@@ -198,6 +201,14 @@ class SinComprobar(Ejec):
         self.llamadas.append((nombre, dict(args))); return "código de salida: 0 (0 s)"
 ej = SinComprobar(); a = asistente(ej)
 ok(repetir(a, "pon el volumen al 70") is None and "falló en el paso 1" in a._nota_pasos, "sin COMPROBADO AHORA, relevo a la IA")
+
+# ---- M4: un texto que solo DICE «COMPROBADO AHORA» (sin que la herramienta lo haya comprobado) tampoco vale
+class SoloLoDice(Ejec):
+    def sistema(self, nombre, args):
+        self.llamadas.append((nombre, dict(args))); return str(VOLUMEN_COMPROBADO)
+limpiar(); terminar(asistente(Ejec()), "pon el volumen al 40", acc)              # la receta, otra vez desde cero
+ej = SoloLoDice(); a = asistente(ej)
+ok(repetir(a, "pon el volumen al 70") is None and "falló en el paso 1" in a._nota_pasos, "el texto «COMPROBADO AHORA» solo no es una comprobación")
 
 print("t_recetas_pasos:", "OK" if not fallos else f"{fallos} fallos")
 sys.exit(1 if fallos else 0)

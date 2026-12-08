@@ -7,6 +7,7 @@ from unittest.mock import MagicMock
 for m in ("sounddevice", "faster_whisper"):
     sys.modules[m] = MagicMock()
 from lina.nucleo import asistente as A
+from lina.nucleo import ejecucion as EJ
 from lina.nucleo import herramientas as H
 from lina.nucleo import tiempos as TIE
 
@@ -16,9 +17,15 @@ def ok(c, m):
     if not c:
         fallos += 1; print("FALLO:", m)
 
+def comprobado(texto):
+    """M4: lo que devuelve una herramienta de sistema que ha mirado el estado real (Ejecutor.sistema)."""
+    return EJ.Resultado(texto, comprobado=True)
+
+PREPARADO = EJ.Resultado(H.MENSAJE_PREPARADO, preparado=True)
+
 class Ejec:
     """Un ejecutor falso: apunta lo que se le pide y devuelve lo que se le diga."""
-    def __init__(self, abrir="Abierto «Firefox Web Browser». Ya está.", audio="código de salida: 0 (0 s)\n\nCOMPROBADO AHORA: Altavoces: Volume: 0.85"):
+    def __init__(self, abrir="Abierto «Firefox Web Browser». Ya está.", audio=comprobado("código de salida: 0 (0 s)\n\nCOMPROBADO AHORA: Altavoces: Volume: 0.85")):
         self.pendientes, self.recetas_diferidas, self.continuar = [], [], "x"
         self.llamadas, self.abrir, self.audio, self.cancelado = [], abrir, audio, 0
         self.pregunta_pura, self.borrado_definitivo = "", True
@@ -90,7 +97,7 @@ ok(r == ("Sonido activado.", "silencio"), f"activar: {r}")
 
 # ---- ventanas: sobre la ventana activa, con la herramienta de siempre; dice «Hecho.»
 for frase, accion in (("Maximiza esta ventana.", "maximizar"), ("Pon esta ventana en pantalla completa.", "pantalla_completa"), ("minimiza esta ventana", "minimizar")):
-    ej = Ejec(audio="código de salida: 0 (0 s)\n\nCOMPROBADO AHORA: Ahora: ventana «Konsole», es la activa"); a = asistente(ej)
+    ej = Ejec(audio=comprobado("código de salida: 0 (0 s)\n\nCOMPROBADO AHORA: Ahora: ventana «Konsole», es la activa")); a = asistente(ej)
     r, _ = pedir(a, frase)
     ok(r == ("Hecho.", "ventanas") and ej.llamadas == [("ventanas", {"accion": accion, "ventana": "activa"})], f"ventanas {accion}: {r} {ej.llamadas}")
 ej = Ejec(audio="No sé cuál es la ventana activa ahora mismo."); a = asistente(ej)
@@ -106,7 +113,7 @@ ok(r and r[0].startswith("Hoy es ") and ej.llamadas == [], f"fecha: {r}")
 
 # ---- si el sistema pide confirmación, falla o no hay audio: a la IA, y lo preparado se descarta
 for texto in (H.MENSAJE_PREPARADO, "código de salida: 1", "No hay audio"):
-    ej = Ejec(audio="código de salida: 0 " + texto if texto == H.MENSAJE_PREPARADO else texto); a = asistente(ej)
+    ej = Ejec(audio=EJ.Resultado("código de salida: 0 " + texto, preparado=True) if texto == H.MENSAJE_PREPARADO else texto); a = asistente(ej)
     r, _ = pedir(a, "sube el volumen")
     ok(r is None and not a.dichas and ej.cancelado == 1, f"volumen no confirmado: {texto[:30]} -> {r}")
 
@@ -134,8 +141,10 @@ ok(pedir(a, "abre Firefox")[0] is None, "excepción: se deja a la IA")
 a = asistente(Ejec())
 a.acciones_turno = [("abrir_app", {"nombre": "firefox"}, "Abierto «Firefox». Ya está")]
 ok(a._acciones_comprobadas() is True, "abrir comprobado: sin revisor")
-a.acciones_turno = [("audio", {"accion": "subir"}, "código de salida: 0 (0 s)\n\nCOMPROBADO AHORA: x: Volume: 0.5")]
+a.acciones_turno = [("audio", {"accion": "subir"}, comprobado("código de salida: 0 (0 s)\n\nCOMPROBADO AHORA: x: Volume: 0.5"))]
 ok(a._acciones_comprobadas() is True, "volumen leído: sin revisor")
+a.acciones_turno = [("audio", {"accion": "subir"}, "código de salida: 0 (0 s)\n\nCOMPROBADO AHORA: x: Volume: 0.5")]
+ok(a._acciones_comprobadas() is False, "M4: un texto que solo dice «COMPROBADO AHORA» no se salta el revisor")
 a.acciones_turno = [("abrir_app", {}, "Abierto «F»."), ("ejecutar_comando", {"comando": "rm x"}, "código de salida: 0")]
 ok(a._acciones_comprobadas() is False, "si hubo otra acción, sí hay revisor")
 a.acciones_turno = [("procesos", {}, "...")]
@@ -207,7 +216,7 @@ ej = Musica(jugadores=""); a = asistente(ej)
 r, _ = pedir(a, "pausa la música")
 ok(r == ("Pausado.", "reproduccion") and enviados == ["pausar"], f"mpv de Lina: {r} {enviados}")
 A.REPRO.enviar_mpv = lambda accion: False
-for malo in ("código de salida: 1 (0 s)\n\nfallo", H.MENSAJE_PREPARADO):
+for malo in ("código de salida: 1 (0 s)\n\nfallo", PREPARADO):
     ej = Musica(); ej.cmd = malo; a = asistente(ej)
     r, _ = pedir(a, "siguiente")
     ok(r is None and not a.dichas, f"playerctl falla: {malo[:20]} -> {r}")

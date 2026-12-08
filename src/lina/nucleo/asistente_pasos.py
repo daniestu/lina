@@ -32,7 +32,7 @@ _ABIERTO = re.compile(r"(?:Abierto|Abriendo) «")
 
 def _ok(herr, resultado):
     r = str(resultado)
-    if H.MENSAJE_PREPARADO in r or r.startswith(("BLOQUEADO", "TOPE ALCANZADO")):
+    if EJ.esta_preparado(resultado) or r.startswith(("BLOQUEADO", "TOPE ALCANZADO")):
         return False
     if herr == "abrir_app":
         return bool(_ABIERTO.match(r))
@@ -130,18 +130,18 @@ class MixinPasos:
                 comando = " ".join(str(args.get("comando", "")).split())
                 if H.clasificar(comando)[0] in {"bloqueado", "instalar", "lanzar"} or _NO_REPETIR.search(comando):
                     return None, f"la receta ya no es válida: el paso {i} ahora no se puede repetir tal cual"
-                r = str(ej.herramienta(args))
+                r = ej.herramienta(args)
             elif herr == "abrir_app":
-                r = str(ej.abrir_app(args.get("nombre", "")))
+                r = ej.abrir_app(args.get("nombre", ""))
             else:
-                r = str(ej.sistema(herr, dict(args)))
-            if H.MENSAJE_PREPARADO in r:                         # paso crítico: lo manda al «sí» del usuario como siempre; es el último o la receta ya no vale
+                r = ej.sistema(herr, dict(args))
+            if EJ.esta_preparado(r):                         # paso crítico: lo manda al «sí» del usuario como siempre; es el último o la receta ya no vale
                 if i != len(pasos):
                     return None, f"el paso {i} ahora pide confirmación y no es el último"
                 pendiente = _limpio_corto(args.get("motivo") or receta["ajuste"])
                 hechos.append(f"{i} (pendiente de confirmación)")
                 break
-            if not _ok(herr, r) or (p.get("comprobado") and "COMPROBADO AHORA" not in r) or ej.duda:
+            if not _ok(herr, r) or (p.get("comprobado") and not EJ.esta_comprobado(r)) or ej.duda:
                 return None, (f"se repitió la receta «{receta['ajuste']}» (r. {receta['id']}) y falló en el paso {i} ({herr}); pasos ya hechos: "
                               f"{', '.join(hechos) or 'ninguno'}. Comprueba el estado actual antes de seguir y descubre el camino desde cero")
             hechos.append(str(i))
@@ -189,7 +189,7 @@ class MixinPasos:
         atajo = not previa and not (palabras & _DEPENDE_DEL_CONTEXTO or any(len(w) >= 6 and re.search(r"[aei](?:lo|la|los|las)$", w) for w in palabras))
         efectos, lecturas = [], []                               # (posición, herramienta, datos, resultado, comando)
         for i, (n, a, r) in enumerate(self.acciones_turno):
-            a, r = a or {}, str(r)
+            a, r = a or {}, (r if isinstance(r, str) else str(r))     # M4: tal cual, con sus hechos (comprobado…)
             if n in EXPLORACION:
                 continue
             if n not in REC.HERRAMIENTAS_REPETIBLES:
@@ -233,7 +233,7 @@ class MixinPasos:
             return                                               # un solo paso crítico y al final: lo que sigue a un «sí» no se puede encadenar solo
         ultimo = efectos[-1]
         verificada, comprobar, esperado = False, "", ""
-        if ultimo[1] != "ejecutar_comando" and "COMPROBADO AHORA" in ultimo[3]:
+        if ultimo[1] != "ejecutar_comando" and EJ.esta_comprobado(ultimo[3]):
             verificada = True                                    # la herramienta de sistema ya comprueba el estado real después de cambiarlo
         else:
             cambio = " ".join(e[4] for e in efectos if e[4])
@@ -242,7 +242,7 @@ class MixinPasos:
                 salida = " ".join(lectura[1].splitlines()[1:])[:160]
                 if salida.strip():
                     verificada, comprobar, esperado = True, lectura[0], salida
-        pasos = [{"herr": e[1], "args": e[2], **({"comprobado": True} if e[1] != "ejecutar_comando" and "COMPROBADO AHORA" in e[3] else {})} for e in efectos]
+        pasos = [{"herr": e[1], "args": e[2], **({"comprobado": True} if e[1] != "ejecutar_comando" and EJ.esta_comprobado(e[3]) else {})} for e in efectos]
         sin_original = [r for e in efectos if e[4] for r in H.sombras_sin_original(e[4])]
         if sin_original:                                         # S9j: tapa en tu carpeta algo que no existe en el sistema (un nombre mal puesto)
             log(f"Receta de pasos descartada: tapa lo que no existe en el sistema ({', '.join(H.sin_carpeta_personal(r, H._HOME) for r in sin_original)})")

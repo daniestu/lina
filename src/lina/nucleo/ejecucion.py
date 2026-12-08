@@ -51,3 +51,34 @@ def salio_bien(resultado):
     """¿La orden acabó bien (código 0)? M4, primer paso: un solo sitio donde se mira, en vez de comparar el prefijo del texto en cada módulo. Cuando los
     resultados lleven su estructura (rc, salida, comprobado…), solo cambia esto."""
     return str(resultado).startswith(SALIDA_DE_ORDEN + "0")
+
+
+class Resultado(str):
+    """M4: lo que devuelve una herramienta. El texto es exactamente el que recibe la IA (es un str, y se envía tal cual); los hechos van aparte:
+    `preparado` (quedó pendiente de tu «sí» y no se ha hecho nada) y `comprobado` (una herramienta de sistema miró el estado real después del
+    cambio). Quien decide algo mira esto, nunca el texto: un resultado que solo DIGA «PREPARADO» o «COMPROBADO AHORA» (el de un servidor MCP, una
+    web leída, la salida de una orden) no cuenta como tal. Sumarle texto con + da un str sin los hechos: para eso está con_texto()."""
+    preparado = False
+    comprobado = False
+
+    def __new__(cls, texto, *, preparado=False, comprobado=False):
+        r = super().__new__(cls, texto)
+        r.preparado, r.comprobado = bool(preparado), bool(comprobado)
+        return r
+
+
+def con_texto(original, texto):
+    """El mismo resultado con otro texto (al tapar claves o añadirle una nota): conserva sus hechos. Si el original no los tenía, el texto tal cual."""
+    if isinstance(original, Resultado):
+        return Resultado(texto, preparado=original.preparado, comprobado=original.comprobado)
+    return texto
+
+
+def esta_preparado(resultado):
+    """¿Quedó pendiente de tu «sí» (y no se ha hecho nada)? Lo dice quien lo preparó (Ejecutor.preparar_accion y _dejar_pendiente), no el texto."""
+    return isinstance(resultado, Resultado) and resultado.preparado
+
+
+def esta_comprobado(resultado):
+    """¿Una herramienta de sistema comprobó el estado real después del cambio (Ejecutor.sistema)? Lo dice ella, no el texto."""
+    return isinstance(resultado, Resultado) and resultado.comprobado

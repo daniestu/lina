@@ -7,6 +7,7 @@ Son funciones puras (sin audio ni red) para poder probarlas solas.
 import re
 
 from lina.nucleo import comandos as C
+from lina.nucleo import ejecucion as EJ
 
 # Herramientas que solo preparan el trabajo (cargar más herramientas, pensar a fondo): por sí solas no hacen ni comprueban nada en el equipo.
 HERRAMIENTAS_META = {"mas_herramientas", "pensar_a_fondo"}
@@ -67,7 +68,7 @@ def pide_hacer(texto):
 
 
 # Lo que devuelve una herramienta cuando NO ha hecho lo que se le pedía
-_NO_HECHO = re.compile(r"^(?:BLOQUEADO|PREPARADO|NO ABIERTO|TOPE ALCANZADO|No |Falta |Hay varios|Intenté |La herramienta ha fallado|Error|código de salida: [1-9])")
+_NO_HECHO = re.compile(r"^(?:BLOQUEADO|NO ABIERTO|TOPE ALCANZADO|No |Falta |Hay varios|Intenté |La herramienta ha fallado|Error|código de salida: [1-9])")
 
 
 def sin_efecto(acciones, es_lectura):
@@ -77,7 +78,7 @@ def sin_efecto(acciones, es_lectura):
     for nombre, args, resultado in acciones or []:
         if nombre in HERRAMIENTAS_DE_INFORMAR or (nombre == "ejecutar_comando" and es_lectura(str((args or {}).get("comando", "")))):
             continue
-        if not _NO_HECHO.match(str(resultado)):
+        if not EJ.esta_preparado(resultado) and not _NO_HECHO.match(str(resultado)):   # M4: lo preparado lo dice quien lo preparó
             return False, ""
         motivo = str(resultado)
     return True, motivo
@@ -410,7 +411,7 @@ def aperturas_web(acciones, es_lectura):
         if nombre == "ejecutar_comando" and solo_abre_webs(comando):
             intentada = True
             r = str(resultado)
-            if not r.startswith("NO ABIERTO") and not _NO_HECHO.match(r):
+            if not r.startswith("NO ABIERTO") and not _NO_HECHO.match(r) and not EJ.esta_preparado(resultado):
                 abiertas += [(u, r) for u, problema in direcciones_que_abre(comando) if not problema]
             continue
         if nombre == "ejecutar_comando" and es_lectura(comando):

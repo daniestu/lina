@@ -1679,8 +1679,8 @@ class Asistente(TareaActual, MixinOrganizacion, MixinPantalla, MixinAjustes, Mix
             ahora = datetime.now()
             return DIR.frase_de_fecha(ahora) if datos["que"] == "fecha" else DIR.frase_de_hora(ahora)
         if ident == "ventanas":
-            r = str(self.ejecutor.sistema("ventanas", dict(datos)))
-            if not EJ.salio_bien(r) or H.MENSAJE_PREPARADO in r:
+            r = self.ejecutor.sistema("ventanas", dict(datos))
+            if not EJ.salio_bien(r) or EJ.esta_preparado(r):
                 return None
             return T("Hecho.")
         if ident == "reproduccion":
@@ -1692,8 +1692,8 @@ class Asistente(TareaActual, MixinOrganizacion, MixinPantalla, MixinAjustes, Mix
                 return None                                       # nada que controlar (o no se pudo comprobar): lo decide la IA
             return {"pausar": T("Pausado."), "reanudar": T("Reanudado."), "siguiente": T("Siguiente."), "anterior": T("Anterior."), "detener": T("Parada.")}[accion]
         if ident == "bluetooth":
-            r = str(self.ejecutor.sistema("red", dict(datos)))
-            if not EJ.salio_bien(r) or H.MENSAJE_PREPARADO in r:
+            r = self.ejecutor.sistema("red", dict(datos))
+            if not EJ.salio_bien(r) or EJ.esta_preparado(r):
                 return None                                       # no está emparejado, hay varios que encajan… lo decide la IA con las pistas del error
             if datos["accion"] == "bluetooth_encender":
                 return T("Bluetooth encendido.") if "Powered: yes" in r else None
@@ -1702,8 +1702,8 @@ class Asistente(TareaActual, MixinOrganizacion, MixinPantalla, MixinAjustes, Mix
                 return None                                       # el comando dijo bien pero no quedó como se pidió: no se afirma nada
             return T("Conectado.") if quedo_conectado else T("Desconectado.")
         if ident in ("volumen", "silencio"):
-            r = str(self.ejecutor.sistema("audio", dict(datos)))
-            if not EJ.salio_bien(r) or H.MENSAJE_PREPARADO in r:
+            r = self.ejecutor.sistema("audio", dict(datos))
+            if not EJ.salio_bien(r) or EJ.esta_preparado(r):
                 return None
             if datos["accion"] == "silenciar":
                 return T("Silenciado.")
@@ -1724,10 +1724,10 @@ class Asistente(TareaActual, MixinOrganizacion, MixinPantalla, MixinAjustes, Mix
         hay = " ".join(lista.splitlines()[1:]).strip()
         if EJ.salio_bien(lista) and hay and hay != "(sin salida)":
             sub = {"pausar": "pause", "reanudar": "play", "siguiente": "next", "anterior": "previous", "detener": "stop"}[accion]
-            r = str(ej.herramienta({"comando": f"playerctl {sub}", "motivo": "controlar la reproducción"}))
+            r = ej.herramienta({"comando": f"playerctl {sub}", "motivo": "controlar la reproducción"})
             if accion == "detener" and not EJ.salio_bien(r):
-                r = str(ej.herramienta({"comando": "playerctl pause", "motivo": "controlar la reproducción"}))      # no todos los reproductores saben parar: se deja en pausa
-            if not EJ.salio_bien(r) or H.MENSAJE_PREPARADO in r:
+                r = ej.herramienta({"comando": "playerctl pause", "motivo": "controlar la reproducción"})      # no todos los reproductores saben parar: se deja en pausa
+            if not EJ.salio_bien(r) or EJ.esta_preparado(r):
                 return False
             if accion in ("pausar", "reanudar", "detener"):       # se mira que ha quedado como se pidió, en vez de fiarse del «hecho»
                 estado = str(ej.herramienta({"comando": "playerctl status", "motivo": "comprobar la reproducción"}))
@@ -1766,7 +1766,7 @@ class Asistente(TareaActual, MixinOrganizacion, MixinPantalla, MixinAjustes, Mix
             r = str(res)
             if nombre == "abrir_app" and re.match(r"(?:Abierto|Abriendo) «", r):
                 continue
-            if nombre == "audio" and EJ.salio_bien(r) and "COMPROBADO AHORA" in r:
+            if nombre == "audio" and EJ.salio_bien(r) and EJ.esta_comprobado(res):
                 continue
             return False
         return True
@@ -2085,7 +2085,7 @@ class Asistente(TareaActual, MixinOrganizacion, MixinPantalla, MixinAjustes, Mix
         with (crono.medir("herramientas") if crono else nullcontext()):
             resultado = self._ejecutar_herramienta(nombre, args)
         if isinstance(resultado, str):
-            resultado = CL.limpiar_para_ia(resultado)               # punto único: ninguna herramienta (comandos, documentos, KDE, interfaz, web, MCP) le pasa claves a la IA
+            resultado = EJ.con_texto(resultado, CL.limpiar_para_ia(resultado))   # punto único: ninguna herramienta (comandos, documentos, KDE, interfaz, web, MCP) le pasa claves a la IA
         if crono:
             crono.herramientas += 1
         self.acciones_turno.append((nombre, args, resultado))
@@ -2164,7 +2164,7 @@ class Asistente(TareaActual, MixinOrganizacion, MixinPantalla, MixinAjustes, Mix
             return resultado
         r = self.ejecutor.preparar_accion(DESCRIPCION_BUSCAR_UNA_VEZ, buscar, motivo="buscar en internet", avisar_escritorio=False,
                                           razon="la búsqueda en internet está apagada (ia.busqueda = ninguna) y solo se busca si el usuario lo pide")
-        return r + " No des el dato de memoria como si estuviera comprobado."
+        return EJ.con_texto(r, r + " No des el dato de memoria como si estuviera comprobado.")
 
     def _h_usar_fuente(self, nombre, args):
         return self.usar_fuente(args)

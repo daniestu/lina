@@ -3,6 +3,7 @@
 """Cuándo se puede mirar la pantalla: permiso de capturas, decisión de la IA y motivo si no se ve."""
 from lina.nucleo import ajustes as AJ
 from lina.nucleo import comandos as C
+from lina.nucleo import ejecucion as EJ
 from lina.nucleo import herramientas as H
 from lina.nucleo import ia_activa as IAC
 from lina.nucleo.constantes import NO_VE_PANTALLA
@@ -44,9 +45,9 @@ class MixinPantalla:
             "Dar permiso a Lina para enviar capturas de tu pantalla a la IA (Gemini, de Google) cuando hagan falta, empezando por la petición de ahora. "
             "Nunca en modo privado ni con ventanas sensibles; se revoca con «lina privacidad no»",
             self._conceder_capturas, motivo="permiso para ver la pantalla", razon="es un permiso de privacidad que solo da el usuario")
-        return ("Aún no puedes ver la pantalla: el usuario no ha decidido si permite enviar capturas, y lo necesitas para lo que pide. " + r +
-                " Explícale en una frase que para esto necesitas ver su pantalla y que la captura se enviaría a Google (Gemini); pregúntale si te deja. "
-                "NO describas lo que hay en la pantalla: no lo sabes.")
+        return EJ.con_texto(r, "Aún no puedes ver la pantalla: el usuario no ha decidido si permite enviar capturas, y lo necesitas para lo que pide. " + r +
+                            " Explícale en una frase que para esto necesitas ver su pantalla y que la captura se enviaría a Google (Gemini); pregúntale si te "
+                            "deja. NO describas lo que hay en la pantalla: no lo sabes.")
 
     def _conceder_capturas(self):
         """Se ejecuta SOLO cuando el usuario confirma con el atajo: guarda el permiso y deja lista la captura para retomar lo que pidió."""
