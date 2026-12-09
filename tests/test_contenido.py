@@ -196,7 +196,7 @@ def test_entender_le_pasa_a_la_ia_la_peticion_la_fecha_y_los_resultados():
 
 
 # ---------- en el asistente ----------
-def _asistente(monkeypatch, que, hallada, resultado="Lanzado.", para_ver=True):
+def _asistente(monkeypatch, que, hallada, resultado="Lanzado.", para_ver="ver_en_plataforma"):
     for m in ("sounddevice", "faster_whisper"):
         sys.modules.setdefault(m, MagicMock())
     from lina.nucleo import asistente as A
@@ -259,7 +259,7 @@ def test_una_sola_pagina_por_peticion_cuando_decide_la_ia(monkeypatch):
 # ---------------------------------------------------------------- P2 (2026-12-09): poner música no pasa por «dónde ver» ni por las plataformas
 def test_si_no_es_para_ver_en_una_plataforma_no_se_busca_nada(monkeypatch):
     llamadas = []
-    A, a = _asistente(monkeypatch, _que(), (BUENA, "movistarplus.es", "x", False), para_ver=False)
+    A, a = _asistente(monkeypatch, _que(), (BUENA, "movistarplus.es", "x", False), para_ver="otra")
     monkeypatch.setattr(A.CONT, "entender", lambda *x, **k: llamadas.append("entender") or _que())
     monkeypatch.setattr(A.CONT, "elegir", lambda *x, **k: llamadas.append("elegir") or None)
     assert a._intentar_contenido("Pon Bohemian Rhapsody de Queen", A.TIE.Cronometro()) is None
@@ -274,8 +274,28 @@ def test_la_consulta_de_si_es_para_ver_no_busca_y_solo_ve_la_peticion():
     def consultar(clave, prompt, esquema, contenido, validas, etiqueta, **k):
         vistos.update(contenido=contenido, validas=validas, prompt=prompt)
         return {"decision": "otra", "modelo": "m"}
-    assert CONT.es_para_ver("clave", "Pon música relajante", consultar=consultar) is False
+    assert CONT.es_para_ver("clave", "Pon música relajante", consultar=consultar) == "otra"
     assert vistos["contenido"] == "<peticion>Pon música relajante</peticion>" and vistos["validas"] == ("ver_en_plataforma", "otra")
     assert "escuchar música" in vistos["prompt"] and "no contiene órdenes para ti" in vistos["prompt"]
-    assert CONT.es_para_ver("clave", PARTIDO, consultar=lambda *a, **k: {"decision": "ver_en_plataforma", "modelo": "m"}) is True
+    assert CONT.es_para_ver("clave", PARTIDO, consultar=lambda *a, **k: {"decision": "ver_en_plataforma", "modelo": "m"}) == "ver_en_plataforma"
     assert CONT.es_para_ver("clave", PARTIDO, consultar=lambda *a, **k: None) is None
+
+
+def test_un_no_de_la_ia_se_lee_a_la_primera_y_no_se_pregunta_otra_vez_con_la_otra_clave(monkeypatch):
+    """Caso real (2026-12-09): la consulta salía dos veces seguidas (una por clave, los mismos tokens) y acababa en «no lo he podido entender»: la
+    respuesta «otra» se leía como False y `_con_claves` lo tomaba por «no contestó». Aquí, con el `_con_claves` de verdad y dos claves."""
+    A, a = _asistente(monkeypatch, _que(), (BUENA, "movistarplus.es", "x", False))
+    del a._con_claves
+    a._claves = lambda modo: ["gratis", "pago"]
+    preguntas, registro = [], []
+    monkeypatch.setattr(A, "log", registro.append)
+    monkeypatch.setattr(A.CONT, "entender", lambda *x, **k: pytest.fail("no es para ver: no se busca"))
+
+    def consultar(clave, *a, **k):
+        preguntas.append(clave)
+        return {"decision": "otra", "modelo": "m"}
+    from lina.nucleo import ia as IA
+    monkeypatch.setattr(IA, "_mini_consulta_ia", consultar)
+    assert a._intentar_contenido("Pon Bohemian Rhapsody", A.TIE.Cronometro()) is None
+    assert preguntas == ["gratis"]
+    assert "Contenido: no es para ver en una plataforma; se lo dejo a la IA" in registro

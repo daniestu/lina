@@ -89,14 +89,15 @@ PROMPT_PARA_VER = (
 
 def es_para_ver(clave, peticion, consultar=None):
     """P2 (2026-12-09): antes de buscar «dónde ver» y en las plataformas, ¿es algo para VER en una plataforma? Lo entiende la IA en una consulta corta, sin
-    búsqueda: «pon Bohemian Rhapsody» o «pon música relajante» no pasan por Netflix ni Max (caso real: 22,5 s antes de poner la canción). True, False o
-    None si no contestó (entonces tampoco se busca: lo decide la IA de siempre)."""
+    búsqueda: «pon Bohemian Rhapsody» o «pon música relajante» no pasan por Netflix ni Max (caso real: 22,5 s antes de poner la canción). Devuelve la
+    decisión («ver_en_plataforma» u «otra») o None si no contestó (entonces tampoco se busca: lo decide la IA de siempre). Nunca False: quien la llama
+    prueba con otra clave lo que no sea una respuesta, y un «no» se perdía (se preguntaba dos veces y acababa en «no lo he podido entender»)."""
     from lina.nucleo import ia as IA
     from lina.nucleo.constantes import TIMEOUT_REVISOR
     consultar = consultar or IA._mini_consulta_ia
     r = consultar(clave, PROMPT_PARA_VER, ESQUEMA_PARA_VER, f"<peticion>{peticion}</peticion>", DECISIONES_PARA_VER, "si es para ver en una plataforma",
                   timeout=TIMEOUT_REVISOR, solo_primero=True, pausar_en_red=False)
-    return None if not r else r["decision"] == "ver_en_plataforma"
+    return r["decision"] if r else None
 
 
 def entender(clave, peticion, preferencias=(), hoy=None, buscar=None, consultar=None):

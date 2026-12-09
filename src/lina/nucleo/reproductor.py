@@ -272,6 +272,64 @@ def mejor_candidato(consulta, candidatos):
     return None
 
 
+PARECIDO_CAMBIADO = 0.6        # P3b: lo bastante parecido a lo que dijiste para ser lo mismo dicho de otra forma (Fallaboy → Fall Out Boy: 0,78)
+
+
+def _plano(palabra):
+    return "".join(c for c in unicodedata.normalize("NFD", str(palabra).lower()) if unicodedata.category(c) != "Mn")
+
+
+def lo_dicho_tal_cual(consulta, frase):
+    """P3b (2026-12-10): si la IA ha CAMBIADO lo que dijiste antes de buscarlo, la consulta con tus palabras en su lugar; si no, None. Caso real: dijiste
+    «Fallaboy» (Swan Fyahbwoy), la IA pidió «Fall Out Boy» y sonó otro artista. Se decide por cómo está formada la consulta, sin listas: las palabras de
+    la consulta que no dijiste, si se parecen (letra a letra) a unas que dijiste y la IA ha quitado, son un cambio; las que solo añade («Queen» a
+    «Bohemian Rhapsody») o lo genérico que ya dijiste («algo de rock» → «rock») se quedan como están."""
+    if not consulta or not frase or str(consulta).lower().startswith(("http://", "https://")):
+        return None
+    dichas = re.findall(r"\w+", str(frase))
+    planas = [_plano(d) for d in dichas]
+    palabras = re.findall(r"\w+", str(consulta))
+
+    def dicha(p):
+        q = _plano(p)
+        return q in planas or any(difflib.SequenceMatcher(None, q, d).ratio() >= 0.85 for d in planas)
+    usadas = {i for i, d in enumerate(planas) if any(difflib.SequenceMatcher(None, _plano(p), d).ratio() >= 0.85 for p in palabras)}
+    tramos: list[list[int]] = []                   # tramos seguidos de palabras que no dijiste
+    actual: list[int] = []
+    for i, p in enumerate(palabras):
+        if dicha(p):
+            if actual:
+                tramos.append(actual)
+            actual = []
+        else:
+            actual.append(i)
+    if actual:
+        tramos.append(actual)
+    cambios = {}
+    for tramo in tramos:
+        nuevo = "".join(_plano(palabras[i]) for i in tramo)
+        mejor, cual = 0.0, None
+        for a in range(len(dichas)):               # lo que dijiste y la IA ha quitado, hasta 4 palabras seguidas
+            for b in range(a + 1, min(a + 4, len(dichas)) + 1):
+                if any(k in usadas for k in range(a, b)):
+                    break
+                r = difflib.SequenceMatcher(None, nuevo, "".join(planas[a:b])).ratio()
+                if r > mejor:
+                    mejor, cual = r, (a, b)
+        if cual and mejor >= PARECIDO_CAMBIADO:
+            cambios[tramo[0]] = (tramo, " ".join(dichas[cual[0]:cual[1]]))
+    if not cambios:
+        return None
+    salida, saltar = [], set()
+    for i, p in enumerate(palabras):
+        if i in cambios:
+            salida.append(cambios[i][1])
+            saltar.update(cambios[i][0])
+        elif i not in saltar:
+            salida.append(p)
+    return " ".join(salida)
+
+
 def _enlace_youtube(ytdlp, consulta):
     """La dirección del primer vídeo de la búsqueda en YouTube (solo lee la lista de resultados: no hace falta descargar nada), o None."""
     try:

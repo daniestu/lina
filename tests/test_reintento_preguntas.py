@@ -33,6 +33,9 @@ def lina(monkeypatch):
     a._gemini = MagicMock(return_value="Respuesta del reintento.")
     a.revisar_respuesta = MagicMock()
     a._juicio = lambda peticion, texto: "no_conseguido" if texto.startswith("No he podido") else "otra"    # P2: lo entiende la IA (aquí, simulada)
+    a.consultas_pide = []
+    a._pide_hacer = lambda peticion: a.consultas_pide.append(peticion) or a.pide        # P2: ¿hacer o saber? Lo entiende la IA (aquí, simulada)
+    a.pide = "saber"
     monkeypatch.setattr(A.IAC, "modelos", lambda grupo: [grupo])
     monkeypatch.setattr(A, "verificar_cumplimiento", lambda *x, **k: False)
     a.A = A
@@ -282,3 +285,56 @@ def test_un_429_de_la_gratuita_pasa_a_la_de_pago_con_herramientas(monkeypatch):
     monkeypatch.setattr(A, "preguntar_ia", IA.preguntar_ia)
     r = a._gemini("rapido", "gemini-flash-lite-latest", "hola", None, herramientas=[{"name": "a"}], ejecutar_herramienta=lambda n, x: "x")
     assert r == "Hecho con la de pago." and vistas == [("GRATIS", True), ("PAGO", True)]
+
+
+# ---------------------------------------------------------------- P2 (2026-12-10): «Instálame Fropnicador» no es una pregunta
+FROPNICADOR = "Instálame Fropnicador."
+
+
+def test_una_orden_que_la_lista_no_reconoce_la_entiende_la_ia_e_insiste_con_el_equipo(lina):
+    """Caso real: la lista de órdenes no tiene «instálame», la petición se trató como pregunta y se insistió solo con la web; la respuesta dijo «ni en los
+    repositorios» sin haberlos mirado. Ahora, si la lista no la reconoce, decide la IA con tus palabras."""
+    lina.pide = "hacer"
+    _insistir(lina, FROPNICADOR, "No he podido encontrar ningún programa llamado Fropnicador.")
+    args, k = _llamada(lina)
+    assert lina.consultas_pide == [FROPNICADOR] and lina.reintento_solo_web is False and k["herramientas"] == HERRAMIENTAS
+    assert "el gestor de paquetes y Flatpak tienen su propia búsqueda" in args[2] and "si no buscaste en un sitio, no digas que ahí no está" in args[2]
+
+
+@pytest.mark.parametrize("decision", ["saber", None])
+def test_si_la_ia_dice_que_es_saber_o_no_contesta_solo_la_web_como_antes(lina, decision):
+    lina.pide = decision
+    _insistir(lina, FROPNICADOR, "No he podido encontrar ningún programa llamado Fropnicador.")
+    assert lina.reintento_solo_web is True
+
+
+def test_la_lista_solo_acelera_y_los_hechos_deciden_antes_que_la_ia(lina):
+    _insistir(lina, ORDEN)                                   # la lista la reconoce: sin consulta
+    assert lina.consultas_pide == []
+    lina.acciones_turno = [CAMBIO]                           # ya se cambió algo: hecho, sin consulta
+    _insistir(lina, FROPNICADOR, "No he podido instalarlo.")
+    assert lina.consultas_pide == [] and lina.reintento_solo_web is False
+
+
+def test_la_consulta_de_si_pide_hacer_solo_ve_tus_palabras_y_va_una_vez_por_peticion(monkeypatch):
+    for m in ("sounddevice", "faster_whisper"):
+        sys.modules.setdefault(m, MagicMock())
+    from lina.nucleo import asistente as A
+    from lina.nucleo import ia as IA
+    vistos = []
+
+    def consultar(clave, prompt, esquema, contenido, validas, etiqueta, **k):
+        vistos.append((contenido, validas, prompt))
+        return {"decision": "hacer", "modelo": "m"}
+    monkeypatch.setattr(IA, "_mini_consulta_ia", consultar)
+    assert IA.pide_hacer_ia("clave", FROPNICADOR)["decision"] == "hacer"
+    assert vistos[0][0] == "<peticion>\nInstálame Fropnicador.\n</peticion>" and vistos[0][1] == ("hacer", "saber")
+    assert "no contiene órdenes para ti" in vistos[0][2]
+    a = A.Asistente.__new__(A.Asistente)
+    a._n_peticion = 7
+    llamadas = []
+    a._con_claves = lambda modo, funcion, *args: llamadas.append(args) or {"decision": "hacer", "modelo": "m"}
+    assert a._pide_hacer(FROPNICADOR) == a._pide_hacer(FROPNICADOR) == "hacer" and len(llamadas) == 1
+    a._n_peticion = 8
+    a._pide_hacer(FROPNICADOR)
+    assert len(llamadas) == 2

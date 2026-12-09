@@ -209,9 +209,11 @@ PAUTAS_INSISTIR = (
     "Para el siguiente intento: 1) NO repitas lo que ya ha fallado ni lo bloqueado, tampoco con otras opciones o comillas: es la misma vía. 2) Antes de actuar, "
     "mira el estado real de lo que vas a tocar (si existe, si ya está instalado, si está activo, qué hay en esa carpeta). 3) Cambia de estrategia: usa una "
     "herramienta o una fuente DISTINTA de las ya probadas (si solo has buscado en internet, mira el equipo: el gestor de paquetes y Flatpak tienen su propia "
-    "búsqueda; si una orden falló, lee su error y quita la causa). 4) Si un nombre que pidió no existe por ninguna vía, piensa primero si la voz lo oyó mal "
+    "búsqueda; si una orden falló, lee su error y quita la causa). Si te piden HACER algo y aún no has usado ninguna herramienta del equipo, empieza por ellas. 4) Si un nombre que pidió no existe por ninguna vía, piensa primero si la voz lo oyó mal "
     "(usa la conversación) y, si no está claro, pregúntaselo en una frase. 5) Lo que el sistema pida confirmar, pregúntaselo en una frase. 6) Si de verdad no "
-    "se puede, dilo en una frase con el motivo, sin contar todo lo probado. Responde con el resultado, no con promesas.")
+    "se puede, dilo en una frase con el motivo, sin contar todo lo probado. Afirma solo lo que hayas mirado con una herramienta en esta petición: si no "
+    "buscaste en un sitio, no digas que ahí no está. Responde con el resultado, no con promesas.")
+PRESUPUESTO_JUICIO_SEG = 15      # bloque 3: lo más que se dedica a «¿qué dice la respuesta?» entre modelos y claves antes de no probar otra clave
 MAX_REPETICIONES = 2             # la misma herramienta, con los mismos datos y el mismo resultado: a la tercera no se ejecuta y se termina el turno
 MAX_HECHOS = 4                   # peticiones de las que se guarda lo que consta que pasó
 HECHOS_VALEN_SEG = 900           # pasado esto, ya no son «lo que acaba de pasar»
@@ -505,7 +507,7 @@ def escuchar_mandos(al_pulsar, mantener=None):
 
 
 from lina.nucleo.ia import (  # noqa: F401
-    BucleDeHerramienta, Cancelado, NecesitaReglasCompletas, REGLAS_COMPLETAS, juicio_de_respuesta as IA_JUICIO, motivo_llamada, recoger_llamadas, recoger_ultima_respuesta, empezar_cuenta_de_llamadas, llamadas_de_la_peticion, DECISIONES_CONFIRMACION, DECISIONES_CUMPLIMIENTO, DECISIONES_INTERRUPCION, ESQUEMA_CONFIRMACION,
+    BucleDeHerramienta, Cancelado, NecesitaReglasCompletas, REGLAS_COMPLETAS, juicio_de_respuesta as IA_JUICIO, pide_hacer_ia as IA_PIDE_HACER, motivo_llamada, recoger_llamadas, recoger_ultima_respuesta, empezar_cuenta_de_llamadas, llamadas_de_la_peticion, DECISIONES_CONFIRMACION, DECISIONES_CUMPLIMIENTO, DECISIONES_INTERRUPCION, ESQUEMA_CONFIRMACION,
     ESQUEMA_CUMPLIMIENTO, ESQUEMA_INTERRUPCION, HERRAMIENTA_BUSCAR, PROMPT_CONFIRMACION, PROMPT_CUMPLIMIENTO, PROMPT_INTERRUPCION,
     PROMPT_RESUMEN_WEB, _PROMESA, _abortar, _comprobar_cancelacion, _dormir, _espera_de_cuota,
     ver_imagen, _gasto_tarea, _id_pausa, _mini_consulta_ia, _mini_consulta_json, comprobar_tema, _pausa_modelo, _post_cancelable, _resumir_trozo, buscar_reserva, buscar_tavily, declaraciones_de_busqueda, hay_busqueda_tavily, hay_reserva, modo_busqueda, reserva_sin_clave,
@@ -619,6 +621,7 @@ class Asistente(TareaActual, MixinOrganizacion, MixinPantalla, MixinAjustes, Mix
         self.ejecutor.en_privado = lambda: self.modo_privado                 # A15: en modo privado no se guarda la salida de un fallo
         self.ejecutor.explicar_fallo = self._explicar_fallo_de_instalacion
         self.ejecutor.generalizar = self._generalizar_receta              # A16b: el nombre general de una receta que apunta el código
+        self.ejecutor.web_consultada = lambda: sum(1 for n, _, _ in (getattr(self, "acciones_turno", None) or []) if n in ("buscar_web", "leer_web"))  # P3b
         self.busquedas_turno = 0
         self.busquedas_hechas, self.forzar_busqueda = [], False
         self.fuente_turno, self.fuentes_turno = None, {}       # qué pasó con la fuente en esta petición: lo escribe el código
@@ -1419,8 +1422,8 @@ class Asistente(TareaActual, MixinOrganizacion, MixinPantalla, MixinAjustes, Mix
                 return None
             with crono.medir("herramientas"):
                 para_ver = self._con_claves("mini", CONT.es_para_ver, pregunta)
-            if para_ver is not True:                              # P2: música, YouTube u otra cosa (lo entiende la IA, sin buscar nada): directo a la IA
-                log("Contenido: " + ("no es para ver en una plataforma" if para_ver is False else "no lo he podido entender") + "; se lo dejo a la IA")
+            if para_ver != "ver_en_plataforma":                   # P2: música, YouTube u otra cosa (lo entiende la IA, sin buscar nada): directo a la IA
+                log("Contenido: " + ("no es para ver en una plataforma" if para_ver else "no lo he podido entender") + "; se lo dejo a la IA")
                 return None
             preferencias = MEM.relevantes(pregunta) if aj.get("memoria", "usar") else []
             with crono.medir("herramientas"):
@@ -2868,7 +2871,7 @@ class Asistente(TareaActual, MixinOrganizacion, MixinPantalla, MixinAjustes, Mix
         if visto and visto[0] == (self._n_peticion, texto):
             return visto[1]
         try:
-            r = self._con_claves("mini", IA_JUICIO, peticion, texto)
+            r = self._con_claves("mini", IA_JUICIO, peticion, texto, presupuesto=PRESUPUESTO_JUICIO_SEG)
         except Exception as e:
             log(f"¿Qué dice la respuesta?: no he podido preguntarlo ({e!r})")
             r = None
@@ -2943,9 +2946,14 @@ class Asistente(TareaActual, MixinOrganizacion, MixinPantalla, MixinAjustes, Mix
                 log(f"{modelo}: sin respuesta con la clave {PRES.nombre_de(clave)}; pruebo con la {PRES.nombre_de(claves[i + 1])}")
         return None
 
-    def _con_claves(self, modo_claves, funcion, *args):
-        """Una mini-consulta con cada clave por orden hasta que una dé respuesta."""
+    def _con_claves(self, modo_claves, funcion, *args, presupuesto=None):
+        """Una mini-consulta con cada clave por orden hasta que una dé respuesta. Con `presupuesto` (segundos), no se prueba otra clave si ya se ha
+        gastado: con Google lento, la siguiente clave solo alargaría la espera."""
+        t0 = time.monotonic()
         for clave in self._claves(modo_claves):
+            if presupuesto is not None and time.monotonic() - t0 > presupuesto:
+                log(f"Sin respuesta en {presupuesto} s: no pruebo otra clave")
+                break
             r = funcion(clave, *args)
             if r:
                 return r
@@ -3012,8 +3020,26 @@ class Asistente(TareaActual, MixinOrganizacion, MixinPantalla, MixinAjustes, Mix
         peticion = str(self.pregunta_pura or pregunta)
         if self.obstaculo and not es_pregunta(peticion):
             return False
-        return (not pide_accion(peticion) and not orden_de_cortesia(peticion) and not self.ejecutor.duda and not self.ejecutor.efecto_sin_comprobar
-                and solo_se_informo(self.acciones_turno, lambda c: H.clasificar(c)[0] == "lectura"))
+        if pide_accion(peticion) or orden_de_cortesia(peticion):            # atajo: una orden que la lista reconoce sin duda
+            return False
+        if self.ejecutor.duda or self.ejecutor.efecto_sin_comprobar or not solo_se_informo(self.acciones_turno, lambda c: H.clasificar(c)[0] == "lectura"):
+            return False
+        return self._pide_hacer(peticion) != "hacer"        # P2: si la lista no la reconoce, lo entiende la IA («Instálame…»); sin respuesta, como antes
+
+    def _pide_hacer(self, peticion):
+        """P2: «hacer», «saber» o None (la IA no contestó). Una consulta corta con solo tus palabras, una vez por petición."""
+        visto = getattr(self, "_pide_hacer_visto", None)
+        if visto and visto[0] == (self._n_peticion, peticion):
+            return visto[1]
+        try:
+            r = self._con_claves("mini", IA_PIDE_HACER, peticion)
+        except Exception as e:
+            log(f"¿Pide hacer algo?: no he podido preguntarlo ({e!r})")
+            r = None
+        decision = r["decision"] if r else None
+        log(f"¿Pide hacer algo? (lo entiende la IA): {decision or 'sin respuesta'}")
+        self._pide_hacer_visto = ((self._n_peticion, peticion), decision)
+        return decision
 
     def _solo_busco_o_leyo(self):
         """¿En esta petición solo se buscó, se leyó en internet o se consultó el equipo sin cambiar nada (herramientas de consulta y comandos de solo lectura)? Entonces no se llama al revisor «¿se cumplió lo pedido?»: lo que él no ve (si hubo resultados,

@@ -1312,6 +1312,39 @@ def deshacer_entrada(entrada):
 MAX_ORDEN_RECETA = 280           # A16b: una orden más larga no cabe en una receta de comando (se guardan en una línea de 300)
 
 
+_RUTA_QUE_NO_EXISTE = re.compile(r"['‘\"`]((?:~|/)[^'’\"`\n]+)['’\"`]|(?:^|[\s:])((?:~|/)[^\s:'’\"]+): (?:No such file or directory|No existe el fichero o el directorio)",
+                                 re.M)
+
+
+def nombres_que_existen(salida, casa=None):
+    """Extra del bloque 3 (2026-12-10): la IA a veces escribe un nombre sin mirarlo antes (caso medido: «~/.cache/Frobnicador» con la carpeta
+    «frobnicador»). De las rutas que una orden no encuentra, lo que SÍ hay en su carpeta con un nombre parecido (mayúsculas, una letra), como hecho.
+    [(ruta pedida, carpeta, [nombres parecidos])], solo con lo que el sistema de archivos dice; [] si no hay nada que contar."""
+    import difflib
+    if "No such file or directory" not in salida and "No existe el fichero o el directorio" not in salida:
+        return []
+    casa = str(casa or os.path.expanduser("~")).rstrip("/")
+    vistos, hallados = set(), []
+    for m in _RUTA_QUE_NO_EXISTE.finditer(salida):
+        ruta = (m.group(1) or m.group(2) or "").rstrip("/")
+        ruta = casa + ruta[1:] if ruta.startswith("~") else ruta
+        if not ruta or ruta in vistos or os.path.lexists(ruta):
+            continue
+        vistos.add(ruta)
+        carpeta, nombre = os.path.split(ruta)
+        try:
+            hay = os.listdir(carpeta)
+        except OSError:
+            continue
+        bajo = nombre.lower()
+        parecidos = [h for h in hay if h.lower() == bajo or difflib.SequenceMatcher(None, h.lower(), bajo).ratio() >= 0.8][:3]
+        if parecidos:
+            hallados.append((ruta, carpeta, parecidos))
+        if len(hallados) >= 3:
+            break
+    return hallados
+
+
 def sin_carpeta_personal(comando, casa):
     """La orden con tu carpeta personal como ~ (o $HOME dentro de comillas dobles, donde ~ no se expande): una receta no lleva tu usuario."""
     casa = str(casa).rstrip("/")
@@ -1598,6 +1631,8 @@ class Ejecutor:
         self.fallos_por_via: dict = {}       # P2: {objetivo de la orden: (veces que ha fallado en esta petición, la última razón)}
         self.bloqueadas_peticion: dict = {}  # P2: {orden tal cual: lo que se le dijo} de lo ya bloqueado en esta petición
         self.ya_avisado: set[str] = set()    # órdenes de instalar que no se ejecutaron porque ya estaba: si la IA las repite igual, se ejecutan
+        self.musica_sin_coincidencia = None  # P3b: (lo que dijiste tal cual, búsquedas web de la petición entonces) si no hubo coincidencia en YouTube
+        self.musica_avisada: set[str] = set()  # P3b: lo que la IA quiso poner en su lugar sin investigar: si lo repite igual, se pone
         self.profundo = False                # True cuando el asistente INSISTE: topes más amplios
 
     def _poner_duda(self, objetivo, texto):
@@ -1679,6 +1714,9 @@ class Ejecutor:
         fallado MAX_FALLOS_MISMA_VIA veces (la misma vía, aunque cambien las opciones o las comillas) no se ejecuta: se le pide otra estrategia, con el
         estado delante. Por hechos (programa y lo que nombra), sin nombres de programas ni de acciones."""
         comando = " ".join(str((args or {}).get("comando", "")).split())
+        musica = self._musica_tal_cual(comando, args)
+        if musica is not None:
+            return musica
         if comando in self.bloqueadas_peticion:
             anotar(f"[ya-bloqueada] {comando}")
             return "YA BLOQUEADO en esta petición (no se vuelve a mirar): " + self.bloqueadas_peticion[comando]
@@ -1703,6 +1741,44 @@ class Ejecutor:
             elif rc == 0:
                 self.fallos_por_via.pop(objetivo, None)
         return resultado
+
+    web_consultada = staticmethod(lambda: 0)      # P3b: cuántas búsquedas o lecturas web lleva la petición (lo pone el asistente)
+
+    def _musica_tal_cual(self, comando, args):
+        """P3b: lo que pediste poner se busca primero TAL CUAL lo dijiste. Si la IA lo ha cambiado (lo_dicho_tal_cual), se pone lo dicho si tiene
+        coincidencia; si no la tiene, no se pone lo que ella supuso: se le pide que investigue (web) qué es y que diga qué ha entendido. Después, lo que
+        ponga se pone como siempre. None si no es una orden de poner música o no hay nada que hacer aquí."""
+        m = re.match(r"^lina\s+musica\s+poner\s+(.+)$", comando)
+        if not m or not self.pregunta_pura:
+            return None
+        from lina.nucleo import reproductor as REP
+        try:
+            consulta = " ".join(shlex.split(m.group(1)))
+        except ValueError:
+            consulta = m.group(1).strip("'\" ")
+        if self.musica_sin_coincidencia:            # lo dicho ya se buscó y no estaba: ahora vale lo que la IA haya averiguado
+            dicho, webs = self.musica_sin_coincidencia
+            if self.web_consultada() > webs or consulta in self.musica_avisada or REP._plano(consulta) == REP._plano(dicho):
+                return None
+            self.musica_avisada.add(consulta)
+            log(f"Música: «{consulta}» en lugar de «{dicho}» sin haber investigado; se le pide que lo mire antes")
+            return (f"NO EJECUTADO: el usuario dijo «{dicho}», que no tiene coincidencia en YouTube, y aún no has investigado qué es. Antes de poner "
+                    f"«{consulta}», busca en la web qué es «{dicho}» (puede ser un artista poco conocido o que la voz lo oyera mal) y di en tu respuesta qué "
+                    "has entendido.")
+        tal_cual = REP.lo_dicho_tal_cual(consulta, self.pregunta_pura)
+        if not tal_cual:
+            return None
+        log(f"Música: la IA pidió «{consulta}», pero dijiste «{tal_cual}»: busco primero lo que dijiste")
+        anotar(f"[musica-tal-cual] «{consulta}» → «{tal_cual}»")
+        resultado = self.herramienta(dict(args or {}, comando="lina musica poner " + shlex.quote(tal_cual)))
+        texto = str(resultado)
+        if _codigo_de_salida(texto) == 3:           # sin coincidencia (P3): no se pone lo que supuso la IA
+            self.musica_sin_coincidencia = (tal_cual, self.web_consultada())
+            salida = " | ".join(l.strip() for l in texto.splitlines()[1:] if l.strip() and not l.startswith("["))[:300]
+            return (f"NO EJECUTADO «{consulta}»: antes se ha buscado lo que dijo el usuario tal cual, «{tal_cual}», y no hay coincidencia ({salida}). No "
+                    f"cambies lo que dijo sin investigarlo: busca en la web qué es «{tal_cual}» (puede ser un artista poco conocido o que la voz lo oyera "
+                    "mal); después pon lo que encuentres y di en tu respuesta qué has entendido («he entendido …»).")
+        return texto + (f"\n[se ha buscado lo que dijo el usuario tal cual, «{tal_cual}», y no «{consulta}»]" if _codigo_de_salida(texto) == 0 else "")
 
     def _herramienta(self, args):
         self.ordenes_peticion += 1
@@ -2611,6 +2687,12 @@ class Ejecutor:
         for servicio in dict.fromkeys(re.findall(r"Service '([\w.-]+)' does not exist", salida)):
             texto += (f"\n[El servicio D-Bus «{servicio}» no existe (lo has adivinado). Mira los que hay de verdad con "
                       f"`busctl --user list | grep -i <palabra>` y sus métodos con `busctl --user introspect <servicio> <ruta>`.]")
+        if rc != 0:                                         # bloque 3: el nombre que se supuso no existe; lo que hay de verdad, como hecho
+            casa = os.path.expanduser("~").rstrip("/")
+            for ruta, carpeta, parecidos in nombres_que_existen(salida, casa):
+                corta = (lambda r: "~" + r[len(casa):] if r == casa or r.startswith(casa + "/") else r)
+                texto += (f"\n[«{corta(ruta)}» no existe; en {corta(carpeta)} hay: {', '.join(parecidos)}. Usa el nombre que existe (míralo antes con ls en vez "
+                          "de suponerlo).]")
         if "command not found" in salida:                   # A4: que sepa qué instalar en vez de quitar el paso y seguir
             for programa in _programas_que_faltan(salida):
                 texto += f"\n[{_sugerir_paquete(programa, self.avisar)}]"
