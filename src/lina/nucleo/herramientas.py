@@ -1503,6 +1503,41 @@ def lectura_web_por_comando(comando):
     return None
 
 
+_NO_SON_EL_OBJETIVO = {"sudo", "doas", "pkexec", "env", "nice", "ionice", "timeout", "nohup", "cd", "echo", "printf", "sleep", "true", "false", "test",
+                       "cat", "tee", "grep", "head", "tail", "sed", "awk", "xargs", "sh", "bash", "exec", "command"}
+
+
+def objetivo_de_orden(comando):
+    """B1: sobre qué actúa una orden, como hecho: (programas, argumentos) de sus trozos, sin opciones; de las rutas, solo su nombre final (la misma
+    cosa por otro camino: ~/Descargas/x.jar y ~/Descargas/x/x.jar). Los programas de relleno (sudo, cd, echo, cat, grep…) no cuentan."""
+    programas, argumentos = set(), set()
+    for trozo in re.split(r"&&|\|\||;|\||&", str(comando)):
+        try:
+            palabras = shlex.split(trozo)
+        except ValueError:
+            palabras = trozo.split()
+        palabras = [p for p in palabras if not re.match(r"^[A-Za-z_]\w*=", p)]
+        while palabras and (palabras[0].rsplit("/", 1)[-1] in _NO_SON_EL_OBJETIVO or palabras[0].startswith("-") or palabras[0].isdigit()):
+            palabras.pop(0)
+        if not palabras:
+            continue
+        programas.add(palabras[0].rsplit("/", 1)[-1].lower())
+        for p in palabras[1:]:
+            if p.startswith("-") or p in (">", ">>", "<", "2>", "2>&1") or "*" in p:
+                continue
+            nombre = p.rstrip("/").rsplit("/", 1)[-1].lower()
+            if nombre and nombre not in ("~", ".", ".."):
+                argumentos.add(nombre)
+    return frozenset(programas), frozenset(argumentos)
+
+
+def mismo_objetivo(a, b):
+    """¿Dos órdenes actúan sobre lo mismo? El mismo programa y, si las dos nombran algo, algo en común."""
+    if not (a[0] & b[0]):
+        return False
+    return not a[1] or not b[1] or bool(a[1] & b[1])
+
+
 def modo_aislar():
     """ia.aislar: no (de fábrica), auto o si (S9)."""
     return AJ.actuales(log=lambda m: None).get("ia", "aislar")
@@ -1552,6 +1587,7 @@ class Ejecutor:
         self.snapshot_fallo = ""
         self.snapshot_aviso = None           # número de la snapshot recién creada, pendiente de contárselo a la IA
         self.duda = ""                       # si el último cambio no se pudo comprobar (⚠/✘/error): para que el asistente insista
+        self.dudas_por_objetivo: dict = {}   # B1: {objetivo: duda} de las órdenes que fallaron; un éxito posterior sobre el mismo objetivo la quita
         self.efecto_sin_comprobar = False    # se editó un archivo de configuración y nadie ha mirado si tiene efecto
         self.cambio_comprobado = False       # S9g: en esta petición hay un cambio comprobado por hechos (para dar la tarea por cumplida)
         self.cambio_sin_comprobar = False    # S13: se cambió algo y el código no tiene ningún hecho que diga que hizo lo pedido
@@ -1560,6 +1596,21 @@ class Ejecutor:
         self.rechazadas = set()              # lo que el usuario acaba de decir que NO (solo vale durante esa respuesta)
         self.ya_avisado: set[str] = set()    # órdenes de instalar que no se ejecutaron porque ya estaba: si la IA las repite igual, se ejecutan
         self.profundo = False                # True cuando el asistente INSISTE: topes más amplios
+
+    def _poner_duda(self, objetivo, texto):
+        self.dudas_por_objetivo.pop(objetivo, None)
+        self.dudas_por_objetivo[objetivo] = texto
+        self.duda = texto
+
+    def _quitar_dudas_de(self, objetivo):
+        """B1: una orden que ha salido bien quita las dudas de las que fallaron sobre lo mismo (otra vía que sí funcionó). Si la duda de ahora venía
+        de una de ellas, queda la de la última que siga abierta (o ninguna); una duda puesta por otro lado (los ajustes de KDE) no se toca."""
+        quitadas = [k for k in self.dudas_por_objetivo if mismo_objetivo(k, objetivo)]
+        if not quitadas:
+            return
+        textos = {self.dudas_por_objetivo.pop(k) for k in quitadas}
+        if self.duda in textos:
+            self.duda = next(reversed(self.dudas_por_objetivo.values()), "")
 
     def duda_corta(self):
         """Una frase corta de por qué el último cambio no se pudo comprobar (para la voz); vacío si no hay duda."""
@@ -1921,17 +1972,20 @@ class Ejecutor:
             if v2 and "✘" not in v2 and "⚠" not in v2:
                 extra.append(v2 + " (el código distinto de 0 es de la última orden, que solo miraba)")
                 rc = 0
+        objetivo = objetivo_de_orden(comando)
         if rc not in (0, None) and _no_existia_nada(resultado):
             pass                                                             # A16: no ha cambiado nada (no existía lo que nombraba): no hay nada que comprobar
         elif rc not in (0, None):                                            # lo último que se hizo, ¿está comprobado?
-            self.duda = f"el comando «{comando[:80]}» terminó con error (código {rc})"
-        elif v:
-            self.duda = v[:400] if ("✘" in v or "⚠" in v) else ""
-            if not self.duda:
-                self.duda_revertida = False
-        elif self.duda_revertida and rc == 0:                               # otra vía terminó bien tras un intento revertido:
-            self.duda, self.duda_revertida = "", False                      # no hay nada pendiente de insistir (el estado ya no es el de antes)…
-            self.efecto_sin_comprobar = True                                # …pero queda el aviso suave de «no lo he visto en pantalla»
+            self._poner_duda(objetivo, f"el comando «{comando[:80]}» terminó con error (código {rc})")
+        elif v and ("✘" in v or "⚠" in v):
+            self._poner_duda(objetivo, v[:400])
+        elif v:                                                              # comprobado por hechos: no queda nada por insistir
+            self.dudas_por_objetivo.clear()
+            self.duda, self.duda_revertida = "", False
+        else:                                                                # B1: salió bien sin verificador: lo que falló antes sobre lo MISMO ya no cuenta
+            self._quitar_dudas_de(objetivo)
+            if self.duda_revertida and rc == 0:                              # otra vía terminó bien tras un intento revertido:
+                self.duda, self.duda_revertida = "", False                   # no hay nada pendiente de insistir (el estado ya no es el de antes)
         extra.sort(key=lambda x: not x.startswith("AVISO"))                  # lo más importante, primero (orden estable)
         return resultado + "".join(f"\n[{x}]" for x in extra)
 

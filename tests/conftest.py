@@ -113,6 +113,13 @@ def _registro_sin_modo_privado():
 
 
 @pytest.fixture(autouse=True)
+def _sin_buscar_en_youtube_de_verdad(monkeypatch):
+    """B3: ninguna prueba busca en YouTube de verdad antes de poner música (las que lo prueban le pasan sus resultados)."""
+    from lina.nucleo import reproductor
+    monkeypatch.setattr(reproductor, "candidatos_youtube", lambda *a, **k: None)
+
+
+@pytest.fixture(autouse=True)
 def _sin_mirar_lo_instalado_de_verdad(monkeypatch):
     """Ninguna prueba mira lo que hay instalado en el equipo que las corre (pacman, flatpak, el PATH): saldría distinto en cada máquina. Las que
     prueban «¿ya está?» le pasan sus propios hechos (tests/test_ya_instalado.py)."""

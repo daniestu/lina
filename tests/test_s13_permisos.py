@@ -95,7 +95,7 @@ def test_un_cambio_que_nada_comprueba_queda_marcado(monkeypatch):
     assert e2.cambio_sin_comprobar is False
 
 
-def test_la_respuesta_lo_dice(monkeypatch):
+def test_la_respuesta_que_salio_bien_se_queda_tal_cual(monkeypatch):
     for m in ("sounddevice", "faster_whisper"):
         sys.modules.setdefault(m, MagicMock())
     from lina.nucleo import asistente as A
@@ -106,4 +106,4 @@ def test_la_respuesta_lo_dice(monkeypatch):
     monkeypatch.setattr(A.FUE, "firma", lambda: None)
     monkeypatch.setattr(a, "_enlace_sin_comprobar", lambda: None)
     r = a._honestidad_de_lo_hecho("He configurado Telegram para que no arranque.")
-    assert "He configurado" not in r and r.startswith("La orden ha salido bien, pero no he podido comprobar")     # S9l: se sustituye, no se añade
+    assert r == "He configurado Telegram para que no arranque."            # B1 (2026-12-08): salió bien y nada dice lo contrario: no se le añade ningún aviso

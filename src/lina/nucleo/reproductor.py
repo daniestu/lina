@@ -5,6 +5,7 @@
 Hay dos caminos. Si algún reproductor habla MPRIS (Spotify, el navegador, VLC, mpv con su plugin…), se usa `playerctl`. Y la música que pone la propia Lina con mpv
 se lanza con un socket de control (`--input-ipc-server`), porque mpv a pelo no habla MPRIS y `playerctl` no lo ve: sin esto, «pausa» no tendría a quién hablarle.
 Aquí está el segundo camino, que también sirve desde la terminal:  lina musica pausar|reanudar|siguiente|anterior|detener"""
+import difflib
 import json
 import os
 import re
@@ -13,6 +14,7 @@ import signal
 import socket
 import subprocess
 import time
+import unicodedata
 from urllib.parse import quote_plus
 
 from lina.nucleo import rutas as RUT
@@ -116,6 +118,18 @@ def poner(consulta, ruta=None, salida=print, arranque_seg=ESPERA_ARRANQUE_SEG, r
     enviar_mpv("detener", ruta)                                     # lo que sonara antes de Lina se cierra (y su descarga): no se montan dos músicas
     enlace = consulta.lower().startswith(("http://", "https://"))
     objetivo = consulta if enlace else f"ytsearch1:{consulta}"
+    elegido = None
+    if not enlace:                                                 # B3: antes de poner nada, ¿hay un resultado que se parezca a lo pedido?
+        candidatos = candidatos_youtube(ytdlp, consulta)
+        if candidatos is not None:                                 # (si no se ha podido mirar, como siempre: el primero)
+            elegido = mejor_candidato(consulta, candidatos)
+            if elegido is None:
+                parecido = candidatos[0] if candidatos else None
+                salida(T("No encuentro «{consulta}» en YouTube. No suena nada.", consulta=consulta)
+                       + (" " + T("Lo más parecido es «{titulo}» ({canal}); pregúntale si es eso o cómo se llama.", titulo=parecido["titulo"],
+                                  canal=parecido["canal"] or "?") if parecido else ""))
+                return 3
+            objetivo = elegido["url"]
 
     def sonar(obj, extra=(), espera=arranque_seg):
         return _sonar(mpv, ytdlp, obj, consulta, ruta, espera, reloj, dormir, extra)
@@ -144,7 +158,7 @@ def poner(consulta, ruta=None, salida=print, arranque_seg=ESPERA_ARRANQUE_SEG, r
         if ok:
             salida(T("Sonando: {consulta} (en SoundCloud, porque YouTube no ha dejado).", consulta=consulta))
             return 0
-    url = consulta if enlace else _enlace_youtube(ytdlp, consulta)
+    url = consulta if enlace else (elegido["url"] if elegido else _enlace_youtube(ytdlp, consulta))
     if url and abrir_en_navegador(url):
         salida(T("El reproductor de Lina no ha podido ponerla ({motivo}). Te la he abierto en el navegador: {url} (no puedo comprobar desde aquí que suene).",
                  motivo=motivo, url=url))
@@ -209,6 +223,52 @@ def _cliente_que_sirve(ytdlp, objetivo):
             continue
         if r.returncode == 0 and r.stdout.strip():
             return cliente
+    return None
+
+
+PARECIDO_MINIMO = 0.6           # B3: qué parte de las palabras pedidas tiene que estar en el título o el canal del resultado
+
+
+def candidatos_youtube(ytdlp, consulta, n=3):
+    """B3: los primeros resultados de la búsqueda en YouTube, [{titulo, canal, url}], sin descargar nada (solo la lista); None si no se ha podido
+    mirar (sin red, yt-dlp roto…): entonces se pone como siempre."""
+    try:
+        r = subprocess.run([ytdlp, "-q", "--no-warnings", "--flat-playlist", "--print", "%(title)s\t%(channel)s\t%(url)s", f"ytsearch{n}:{consulta}"],
+                           capture_output=True, text=True, timeout=20, stdin=subprocess.DEVNULL)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if r.returncode != 0:
+        return None
+    salida = []
+    for linea in r.stdout.splitlines():
+        partes = linea.split("\t")
+        if len(partes) == 3 and partes[2].startswith("https://"):
+            salida.append({"titulo": partes[0].strip(), "canal": "" if partes[1] in ("NA", "None") else partes[1].strip(), "url": partes[2].strip()})
+    return salida
+
+
+def _palabras(texto):
+    sin_tildes = "".join(c for c in unicodedata.normalize("NFD", str(texto).lower()) if unicodedata.category(c) != "Mn")
+    return [p for p in re.sub(r"[^\w\s]", " ", sin_tildes).split() if len(p) >= 3 or p.isdigit()]
+
+
+def parecido(consulta, titulo, canal=""):
+    """B3: qué parte de las palabras pedidas aparece (igual o casi igual) en el título o el canal. Un hecho sobre el texto del resultado, sin listas."""
+    pedidas = _palabras(consulta)
+    if not pedidas:
+        return 1.0
+    hay = _palabras(f"{titulo} {canal}")
+    junto = "".join(hay)
+    def esta(p):
+        return p in hay or any(difflib.SequenceMatcher(None, p, h).ratio() >= 0.85 for h in hay) or (len(p) >= 6 and p in junto)
+    return sum(1 for p in pedidas if esta(p)) / len(pedidas)
+
+
+def mejor_candidato(consulta, candidatos):
+    """B3: el primer resultado que se parezca a lo pedido, o None si ninguno: no se pone una canción que no es."""
+    for c in candidatos:
+        if parecido(consulta, c["titulo"], c["canal"]) >= PARECIDO_MINIMO:
+            return c
     return None
 
 

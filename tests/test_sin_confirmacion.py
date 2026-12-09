@@ -49,6 +49,7 @@ def asistente(ej):
     a.acciones_turno, a.guion_herramientas, a.paso_guion, a.t_tarea = [], [], 0, time.time()
     a.max_tiempo, a.max_tokens = 300, 10 ** 9
     a._repetida = None
+    a._da_por_hecho = lambda peticion, texto: not texto.startswith("No ")       # B1: si la respuesta lo da por hecho lo entiende la IA (aquí, simulada)
     return a
 
 

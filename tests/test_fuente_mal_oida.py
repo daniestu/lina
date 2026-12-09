@@ -92,6 +92,7 @@ def lina():
     a.ejecutor = MagicMock(pendientes=[], duda=None, efecto_sin_comprobar=False)
     a.fuente_turno, a.acciones_turno = None, []
     a._fuentes_antes = F.firma()
+    a._da_por_hecho = lambda peticion, texto: False      # B1: si la respuesta da por hecho lo pedido lo entiende la IA (aquí, simulada: no lo da)
     return a
 
 

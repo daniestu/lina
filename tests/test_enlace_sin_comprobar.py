@@ -57,6 +57,7 @@ def asistente():
     a = A.Asistente.__new__(A.Asistente)
     a.ejecutor = MagicMock(pendientes=[], duda=None, efecto_sin_comprobar=False)
     a.pregunta_pura = PIDE
+    a._da_por_hecho = lambda peticion, texto: "no he podido" not in texto      # B1: lo entiende la IA (aquí, simulada)
     return a
 
 

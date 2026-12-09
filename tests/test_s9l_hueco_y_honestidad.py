@@ -117,18 +117,34 @@ def _ej(**cambios):
 
 
 @pytest.mark.parametrize("respuesta", RESPUESTAS)
-@pytest.mark.parametrize("hechos, empieza", [
-    ({"duda": "⚠ COMPROBADO AHORA: …"}, "Todavía no sé si ha funcionado: lo que he escrito no sustituye"),
-    ({"efecto_sin_comprobar": True, "tapados": [("/casa/.config/autostart/a.desktop", "/etc/xdg/autostart/a.desktop")]},
-     "He dejado a.desktop en tu carpeta, en lugar de los del sistema"),
-    ({"efecto_sin_comprobar": True}, "He cambiado la configuración, pero no he podido comprobar"),
-    ({"cambio_sin_comprobar": True}, "La orden ha salido bien, pero no he podido comprobar"),
-])
-def test_lo_que_no_consta_no_se_da_por_hecho(monkeypatch, respuesta, hechos, empieza):
-    a, A = _con(_ej(**hechos))
+def test_con_un_hecho_en_contra_y_la_respuesta_lo_da_por_hecho_se_dice_lo_que_consta(monkeypatch, respuesta):
+    a, A = _con(_ej(duda="⚠ COMPROBADO AHORA: …"))
     monkeypatch.setattr(A.FUE, "firma", lambda: None)
+    vistas = []
+    a._da_por_hecho = lambda peticion, texto: vistas.append(texto) or True          # lo entiende la IA (aquí, simulada)
     r = a._honestidad_de_lo_hecho(respuesta)
-    assert r.startswith(empieza) and respuesta not in r and "Hecho" not in r and "He quitado" not in r
+    assert r == "No lo he conseguido: lo que he escrito no sustituye a ningún archivo del sistema: ese nombre no es el bueno."
+    assert vistas == [respuesta]
+
+
+def test_con_un_hecho_en_contra_si_la_respuesta_no_lo_da_por_hecho_se_queda(monkeypatch):
+    a, A = _con(_ej(duda="el comando «yt-dlp …» terminó con error (código 1)"))
+    monkeypatch.setattr(A.FUE, "firma", lambda: None)
+    a._da_por_hecho = lambda peticion, texto: False
+    texto = "No he encontrado ninguna canción con ese nombre. ¿Cómo se llama?"              # el ejemplo 2 del mantenedor: correcta y honesta
+    assert a._honestidad_de_lo_hecho(texto) == texto
+
+
+@pytest.mark.parametrize("respuesta", RESPUESTAS)
+@pytest.mark.parametrize("hechos", [{"efecto_sin_comprobar": True, "tapados": [("/casa/.config/autostart/a.desktop", "/etc/xdg/autostart/a.desktop")]},
+                                    {"efecto_sin_comprobar": True}, {"cambio_sin_comprobar": True}])
+def test_sin_ningun_hecho_en_contra_se_queda_lo_que_dice_y_no_se_pregunta(monkeypatch, respuesta, hechos):
+    """B1: salió bien y nada lo comprueba: no hay nada en contra que decir («ha salido bien, pero no he podido comprobar…» era lo pesado)."""
+    a, A = _con(_ej(**hechos))
+    a.acciones_turno = [("ejecutar_comando", {"comando": "printf x > ~/.config/autostart/a.desktop"}, "código de salida: 0 (0 s)\n")]    # salió bien
+    monkeypatch.setattr(A.FUE, "firma", lambda: None)
+    a._da_por_hecho = lambda peticion, texto: pytest.fail("sin hechos en contra no se pregunta a la IA")
+    assert a._honestidad_de_lo_hecho(respuesta) == respuesta
 
 
 @pytest.mark.parametrize("respuesta", RESPUESTAS)
@@ -142,6 +158,7 @@ def test_lo_comprobado_se_dice_tal_cual(monkeypatch, respuesta):
 def test_si_la_ia_ya_reconoce_la_duda_se_deja(monkeypatch):
     a, A = _con(_ej(cambio_sin_comprobar=True))
     monkeypatch.setattr(A.FUE, "firma", lambda: None)
+    a._da_por_hecho = lambda peticion, texto: False                       # lo entiende la IA (aquí, simulada): no lo da por hecho
     texto = "Lo he cambiado, pero no he podido comprobar que funcione."
     assert a._honestidad_de_lo_hecho(texto) == texto
 
@@ -154,9 +171,9 @@ def test_la_receta_repetida_sin_ia_tampoco_dice_hecho_sin_comprobar(sistema):
     a, _ = _con(ej)
     a._REC = lambda: REC
     frase, nota = a._repetir_pasos(receta, None)
-    assert frase.startswith(f"He dejado {real} en tu carpeta") and nota == ""
-    ej.efecto_sin_comprobar, ej.tapados = False, []
-    assert a._repetir_pasos(receta, None)[0] == "Hecho."                    # comprobado: «hecho» sí
+    assert frase == "Hecho." and nota == ""                                 # B1: salió bien y nada dice lo contrario: «hecho»
+    ej.duda = "⚠ COMPROBADO AHORA: …"
+    assert a._repetir_pasos(receta, None)[0] is None                       # con un hecho en contra, la receta no vale: lo retoma la IA
 
 
 # ---------------------------------------------------------------- (3) el nombre general, también al usarla

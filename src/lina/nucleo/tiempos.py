@@ -69,6 +69,7 @@ MAX_SIN_VEREDICTO = 8
 INICIO_REGLA_FUENTES = "2026-11-13"
 # V5a: la puerta de V5, escrita antes de medir (fila V5 del plan): en «a fondo», la mediana de lo que se ganaría hablando por frases (el tiempo de la
 # última llamada, la que escribe la respuesta, menos el de una corta) tiene que ser de al menos 1 s. «Corta»: menos de 80 tokens de salida.
+CAMPOS_PESO = ("acciones", "errores", "bloqueadas", "repetidas", "escalo", "avisos", "dichos", "fin", "huella")      # B0: lo único que se añade
 V5_CORTA_TOKENS = 80
 V5_PUERTA_SEG = 1.0
 V5_DIAS_MEDIDA = 7
@@ -86,6 +87,7 @@ class Cronometro:
         self.herramientas = 0
         self.llamadas = []                      # [(segundos, resultado)] de cada llamada a la IA de esta petición
         self.ultima = None                      # V5a: (segundos, tokens de salida) de la llamada que trajo el texto de la respuesta
+        self.peso = None                        # B0: lo pesada que ha sido (peso.registro): acciones, errores, bloqueadas, repetidas, escalo, avisos, dichos, fin, huella
         self.inicio = reloj()
 
     def sumar(self, fase, segundos):
@@ -116,6 +118,8 @@ class Cronometro:
         ultima = numeros_de_ultima(self.ultima)
         if ultima:
             reg["ultima"] = ultima
+        if isinstance(self.peso, dict):
+            reg.update({k: v for k, v in self.peso.items() if k in CAMPOS_PESO})
         return reg
 
 
@@ -765,9 +769,70 @@ def principal_ia(argv, salida=print, archivo=None, hoy=None, precio=None, archiv
     return 0
 
 
+REPETIDA_SEG = 300                   # B0: la misma frase (su huella) otra vez antes de esto cuenta como petición repetida
+
+
+def resumir_peso(registros):
+    """B0: lo pesadas que han sido las peticiones con los números nuevos (desde el 2026-12-08). None si no hay ninguna."""
+    rs = sorted([r for r in registros if r.get("fin") in ("respuesta", "hecho", "comprobado", "no_consta", "duda", "pendiente", "directa")],
+                key=lambda r: float(r.get("t") or 0))
+    if not rs:
+        return None
+    ia = [r for r in rs if r["fin"] != "directa"]
+
+    def num(r, k):
+        v = r.get(k, 0)
+        return v if isinstance(v, (int, float)) and not isinstance(v, bool) else 0
+    acciones = [num(r, "acciones") for r in ia]
+    dichos = [num(r, "dichos") for r in rs]
+    repetidas = sum(1 for a, b in zip(rs, rs[1:]) if a.get("huella") and a.get("huella") == b.get("huella")
+                    and 0 <= float(b.get("t") or 0) - float(a.get("t") or 0) <= REPETIDA_SEG)
+    fines: dict[str, int] = {}
+    for r in rs:
+        fines[r["fin"]] = fines.get(r["fin"], 0) + 1
+    p90 = (lambda xs: sorted(xs)[int(0.9 * (len(xs) - 1))] if xs else 0)
+    return {"n": len(rs), "ia": len(ia), "acciones": (_mediana(acciones) or 0, p90(acciones)), "con_error": sum(1 for r in ia if num(r, "errores")),
+            "errores": sum(num(r, "errores") for r in ia), "bloqueadas": sum(num(r, "bloqueadas") for r in ia), "repetidas_acc": sum(num(r, "repetidas") for r in ia),
+            "escaladas": sum(1 for r in ia if num(r, "escalo")), "avisos": sum(num(r, "avisos") for r in rs), "dichos": (_mediana(dichos) or 0, p90(dichos)),
+            "fines": fines, "repetidas": repetidas}
+
+
+_NOMBRES_FIN = {"respuesta": N_("solo respuesta"), "hecho": N_("hecho"), "comprobado": N_("hecho y comprobado"), "no_consta": N_("sustituida por lo que consta"),
+                "duda": N_("con duda"), "pendiente": N_("pendiente de tu «sí»"), "directa": N_("directas")}
+
+
+def principal_peso(argv, salida=print, archivo=None, ahora=None):
+    """B0:  lina tiempos peso [días]: lo pesada que ha sido Lina, con números (para comparar antes y después de cada cambio)."""
+    dias = DIAS_TIEMPOS
+    if argv:
+        try:
+            dias = int(argv[0])
+            if not 1 <= dias <= 365:
+                raise ValueError
+        except ValueError:
+            salida(T("Uso:  lina tiempos peso [días]   (por defecto, los últimos {d})", d=DIAS_TIEMPOS))
+            return 2
+    p = resumir_peso(leer(archivo or ARCHIVO, dias=dias, ahora=ahora))
+    if not p:
+        salida(T("Todavía no hay peticiones con estos números (se apuntan desde la versión que los mide)."))
+        return 0
+    salida(T("Lo pesada que ha sido, últimos {d} días: {n} peticiones ({ia} con la IA)", d=dias, n=p["n"], ia=p["ia"]))
+    salida("  " + T("acciones por petición: mediana {m} · p90 {p}", m=p["acciones"][0], p=p["acciones"][1]))
+    salida("  " + T("con algún error de verdad: {n} ({pc}) · errores {e} · no ejecutadas {b} · repetidas igual {r}", n=p["con_error"],
+                    pc=_pc(p["con_error"], p["ia"]), e=p["errores"], b=p["bloqueadas"], r=p["repetidas_acc"]))
+    salida("  " + T("insistió a fondo: {n} ({pc}) · avisos dichos a mitad: {a}", n=p["escaladas"], pc=_pc(p["escaladas"], p["ia"]), a=p["avisos"]))
+    salida("  " + T("lo que dice al final: mediana {m} caracteres · p90 {p}", m=round(p["dichos"][0]), p=p["dichos"][1]))
+    salida("  " + T("cómo acabó: {detalle}", detalle=" · ".join(f"{T(_NOMBRES_FIN[k])} {v}" for k, v in p["fines"].items())))
+    salida("  " + T("peticiones repetidas (la misma frase en menos de 5 min): {n}", n=p["repetidas"]))
+    salida(T("Solo números y una huella de cada frase que no deja saber cuál era, en {archivo}", archivo=archivo or ARCHIVO))
+    return 0
+
+
 def principal(argv, salida=print, archivo=None, archivo_escuchas=None, ahora=None):
     if argv[:1] == ["escucha"]:
         return principal_escucha(argv[1:], salida, archivo_escuchas)
+    if argv[:1] == ["peso"]:
+        return principal_peso(argv[1:], salida, archivo, ahora)
     if argv[:1] == ["ia"]:
         return principal_ia(argv[1:], salida)
     dias = DIAS_TIEMPOS
@@ -778,7 +843,7 @@ def principal(argv, salida=print, archivo=None, archivo_escuchas=None, ahora=Non
                 raise ValueError
         except ValueError:
             salida(T("Uso:  lina tiempos [días]   (resume las peticiones de los últimos días; por defecto 14)   |   lina tiempos escucha [días]   |   "
-                     "lina tiempos ia [días]"))
+                     "lina tiempos ia [días]   |   lina tiempos peso [días]"))
             return 2
     todos = leer(archivo, dias=dias, ahora=ahora)
     registros = [r for r in todos if via_de(r)]

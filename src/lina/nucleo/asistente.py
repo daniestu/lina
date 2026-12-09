@@ -47,6 +47,7 @@ from lina.nucleo.idioma import T
 from lina.nucleo import plataforma as PL
 from lina.nucleo import privilegios as PRIV
 from lina.nucleo import rutas as RUT
+from lina.nucleo import peso as PESO
 from lina.nucleo import tiempos as TIE
 from lina.nucleo import directas as DIR
 from lina.nucleo import contenido as CONT
@@ -213,6 +214,13 @@ def pitido(frecuencia):
     """Pitido corto para saber cuándo empieza y termina la grabación."""
     t = np.linspace(0, 0.12, int(44100 * 0.12), False)
     sd.play((0.2 * np.sin(2 * np.pi * frecuencia * t)).astype(np.float32), 44100)
+
+
+def sonido_discreto():
+    """B1: dos notas suaves y bajas (no es un pitido de escucha): «sigo con ello»."""
+    t = np.linspace(0, 0.09, int(44100 * 0.09), False)
+    nota = lambda f: (0.06 * np.sin(2 * np.pi * f * t) * np.hanning(len(t))).astype(np.float32)      # noqa: E731
+    sd.play(np.concatenate([nota(660), np.zeros(int(44100 * 0.05), np.float32), nota(550)]), 44100)
 
 
 def capturar_pantalla(ruta=None):
@@ -489,7 +497,7 @@ def escuchar_mandos(al_pulsar, mantener=None):
 
 
 from lina.nucleo.ia import (  # noqa: F401
-    BucleDeHerramienta, Cancelado, NecesitaReglasCompletas, REGLAS_COMPLETAS, motivo_llamada, recoger_llamadas, recoger_ultima_respuesta, empezar_cuenta_de_llamadas, llamadas_de_la_peticion, DECISIONES_CONFIRMACION, DECISIONES_CUMPLIMIENTO, DECISIONES_INTERRUPCION, ESQUEMA_CONFIRMACION,
+    BucleDeHerramienta, Cancelado, NecesitaReglasCompletas, REGLAS_COMPLETAS, da_por_hecho as IA_DA_POR_HECHO, motivo_llamada, recoger_llamadas, recoger_ultima_respuesta, empezar_cuenta_de_llamadas, llamadas_de_la_peticion, DECISIONES_CONFIRMACION, DECISIONES_CUMPLIMIENTO, DECISIONES_INTERRUPCION, ESQUEMA_CONFIRMACION,
     ESQUEMA_CUMPLIMIENTO, ESQUEMA_INTERRUPCION, HERRAMIENTA_BUSCAR, PROMPT_CONFIRMACION, PROMPT_CUMPLIMIENTO, PROMPT_INTERRUPCION,
     PROMPT_RESUMEN_WEB, _INCAPAZ_DEBIL, _INCAPAZ_FUERTE, _PROMESA, _abortar, _comprobar_cancelacion, _dormir, _espera_de_cuota,
     ver_imagen, _gasto_tarea, _id_pausa, _mini_consulta_ia, _mini_consulta_json, comprobar_tema, _pausa_modelo, _post_cancelable, _resumir_trozo, buscar_reserva, buscar_tavily, declaraciones_de_busqueda, hay_busqueda_tavily, hay_reserva, modo_busqueda, reserva_sin_clave,
@@ -1149,6 +1157,7 @@ class Asistente(TareaActual, MixinOrganizacion, MixinPantalla, MixinAjustes, Mix
         crono = crono or TIE.Cronometro()
         recoger_llamadas()                                          # cuenta de cero las llamadas a la IA de esta petición (se apuntan en `lina tiempos`)
         recoger_ultima_respuesta()                                  # V5a: y la última que trae el texto de la respuesta
+        self._avisos_peticion, self._sustituida = 0, False          # B0: avisos dichos a mitad y si se sustituyó la respuesta por lo que consta
         if not profundidad:
             empezar_cuenta_de_llamadas()                            # A8: y su tope, si solo busca y abre webs
             self.t_peticion, self.contenido_pedido, self.de_paso_resueltos = time.time(), None, []
@@ -1342,6 +1351,7 @@ class Asistente(TareaActual, MixinOrganizacion, MixinPantalla, MixinAjustes, Mix
             self.decir(respuesta)
             crono.sumar("sintesis", self.ultima_habla[0])
             crono.sumar("voz", self.ultima_habla[1])
+            crono.peso = self._peso_de_la_peticion(respuesta)
             self._anotar_tiempos(crono, origen, modo)
 
     def _hay_recuerdos_pertinentes(self, pregunta):
@@ -1750,7 +1760,25 @@ class Asistente(TareaActual, MixinOrganizacion, MixinPantalla, MixinAjustes, Mix
         self.decir(frase)
         crono.sumar("sintesis", self.ultima_habla[0])
         crono.sumar("voz", self.ultima_habla[1])
+        crono.peso = PESO.registro({"acciones": 1}, "directa", dichos=len(str(frase or "")), huella_frase=self._huella(pregunta))
         self._anotar_tiempos(crono, f"directa:{ident}", "directa")
+
+    def _huella(self, frase):
+        """B0: la huella de la frase (no reversible) para contar las peticiones que repites; en modo privado, ninguna."""
+        return "" if getattr(self, "modo_privado", False) else PESO.huella(frase)
+
+    def _peso_de_la_peticion(self, respuesta):
+        """B0: los números de lo pesada que ha sido esta petición (solo números, el fin y la huella), para la línea de tiempos. Nunca estorba."""
+        try:
+            ej = self.ejecutor
+            fin = PESO.fin_de_peticion(self.acciones_turno, bool(ej.pendientes), getattr(self, "_sustituida", False),
+                                       getattr(ej, "cambio_comprobado", False) is True, bool(getattr(ej, "duda", "")))
+            return PESO.registro(PESO.resumen_de_acciones(self.acciones_turno, lambda c: H.clasificar(c)[0] == "lectura"), fin,
+                                 escalo=self.insistiendo, avisos=getattr(self, "_avisos_peticion", 0), dichos=len(str(respuesta or "")),
+                                 huella_frase=self._huella(self.pregunta_pura))
+        except Exception as e:
+            log(f"Peso de la petición: fallo {e!r}")
+            return None
 
     def _acciones_comprobadas(self):
         """¿Todo lo hecho en esta petición lo ha comprobado el código (el programa se abrió, el volumen quedó leído, se abrió la página de lo que pediste
@@ -2780,7 +2808,7 @@ class Asistente(TareaActual, MixinOrganizacion, MixinPantalla, MixinAjustes, Mix
         """Si el efecto de lo cambiado en esta petición no se ha podido comprobar (⚠, ✘, error o nada que lo mire) y la respuesta no lo reconoce, la
         respuesta es lo que consta, escrito por el código (S9l: se sustituye, no se añade, y no depende de cómo lo diga la IA). No se confía en que la
         IA lo diga."""
-        if self.ejecutor.pendientes or admite_duda(texto):
+        if self.ejecutor.pendientes:
             return texto
         peticion = str(self.pregunta_pura or "")
         afirma = afirma_fuente(peticion, texto)                    # las fuentes solo las cambia el código: que la IA diga que lo ha hecho no vale
@@ -2792,18 +2820,20 @@ class Asistente(TareaActual, MixinOrganizacion, MixinPantalla, MixinAjustes, Mix
         if abierto:                                                # A8: solo se buscaron y abrieron webs; A8b: la de la IA se queda si es coherente con lo abierto
             return abierto
         frase = self._frase_sin_comprobar()
-        if frase:                                                  # S9l: por los hechos, no por cómo lo diga la IA: no se da por hecho lo que no consta
-            log(f"La respuesta no reconoce que el efecto no se ha podido comprobar: se sustituye por lo que consta («{str(texto)[:80]}»)")
-            return frase
-        if not afirma_hecho(texto):
+        if frase:                                                  # S9l/B1: hay un HECHO en contra; si la respuesta lo da por hecho (lo entiende la IA), lo que consta
+            if self._da_por_hecho(peticion, texto):
+                log(f"La respuesta da por hecho algo que, según los hechos, no ha salido: se sustituye por lo que consta («{str(texto)[:80]}»)")
+                self._sustituida = True
+                return frase
             return texto
         if pide_hacer(peticion):
             nada, motivo = sin_efecto(self.acciones_turno, lambda c: H.clasificar(c)[0] == "lectura")
-            if nada:                                               # sin confirmación no hay éxito: pase lo que pase con el revisor, no consta que se hiciera
+            if nada and self._da_por_hecho(peticion, texto):      # sin confirmación no hay éxito: pase lo que pase con el revisor, no consta que se hiciera
                 log(f"La respuesta da por hecho algo que no consta: se sustituye («{str(texto)[:80]}»)")
+                self._sustituida = True
                 return self._frase_de_no_hecho(motivo)
         inventada = self._enlace_sin_comprobar()
-        if inventada:
+        if inventada and self._da_por_hecho(peticion, texto):
             log(f"La respuesta da por buena una ficha que no salió de ninguna búsqueda ({inventada[0]}): se corrige")
             return texto.rstrip() + " " + T("Ojo, corrijo: la ficha de {plataforma} que he abierto no ha salido de ninguna búsqueda; puede no ser lo que pediste.",
                                             plataforma=CONT.NOMBRE_VISIBLE.get(inventada[1], inventada[1]))
@@ -2813,25 +2843,40 @@ class Asistente(TareaActual, MixinOrganizacion, MixinPantalla, MixinAjustes, Mix
         """S9l: lo que consta de verdad cuando el efecto no se ha podido comprobar, sin decir «hecho»; None si está comprobado. La escribe el código
         a partir de los hechos (la duda abierta, qué archivos del sistema se han sustituido en tu carpeta, qué no ha mirado nadie)."""
         ej = self.ejecutor
-        if isinstance(getattr(ej, "duda", ""), str) and ej.duda:
-            return T("Todavía no sé si ha funcionado: {duda}. No lo doy por hecho; dime si lo ves o lo intento de otra forma.", duda=ej.duda_corta())
-        efecto = getattr(ej, "efecto_sin_comprobar", False) is True
-        if not (efecto or getattr(ej, "cambio_sin_comprobar", False) is True):
-            return None
-        tapados = getattr(ej, "tapados", None)
-        tapados = tapados if isinstance(tapados, list) else []
-        if tapados:
-            return T("He dejado {archivos} en tu carpeta, en lugar de los del sistema. Desde aquí no puedo comprobar que tenga efecto: se notará la "
-                     "próxima vez que se carguen (por ejemplo, al volver a iniciar sesión).",
-                     archivos=", ".join(sorted({os.path.basename(r) for r, _ in tapados})))
-        if efecto:
-            return T("He cambiado la configuración, pero no he podido comprobar que tenga efecto. No lo doy por hecho: dime si lo ves.")
-        return T("La orden ha salido bien, pero no he podido comprobar que haga lo que pedías. No lo doy por hecho: dime si lo ves.")
+        if isinstance(getattr(ej, "duda", ""), str) and ej.duda:      # B1: solo con un hecho en contra (el último intento sobre eso falló, ✘ o ⚠)
+            return T("No lo he conseguido: {duda}.", duda=ej.duda_corta())
+        return None                                                  # salió bien sin verificador: no hay nada en contra que decir (B1)
+
+    def _da_por_hecho(self, peticion, texto):
+        """B1: ¿la respuesta le dice al usuario que lo pedido está hecho? Lo entiende la IA (una consulta corta, solo cuando los hechos dicen que no
+        salió), no una lista de frases. Sin respuesta de la IA, se queda la respuesta tal cual: vio el error en el resultado de sus herramientas."""
+        visto = getattr(self, "_juicio_hecho", None)
+        if visto and visto[0] == (self._n_peticion, texto):                # una sola consulta por respuesta
+            return visto[1]
+        try:
+            r = self._con_claves("mini", IA_DA_POR_HECHO, peticion, texto)
+        except Exception as e:
+            log(f"¿Da por hecho?: no he podido preguntarlo ({e!r})")
+            r = None
+        afirma = bool(r) and r["decision"] == "afirma_hecho"
+        self._juicio_hecho = ((self._n_peticion, texto), afirma)
+        return afirma
+
+    def _sonido_de_espera(self):
+        """B1: mientras insiste, nada de palabras; si la espera pasa de AVISO_ESPERA_A_FONDO, un sonido corto y bajo, una vez, para saber que sigue."""
+        if getattr(self, "_sonado_espera", None) == self._n_peticion:
+            return
+        self._sonado_espera = self._n_peticion
+        try:
+            sonido_discreto()
+        except Exception as e:
+            log(f"Sonido de espera: {e!r}")
 
     def _avisar_voz(self, texto):
         """Un aviso de espera («lo pienso a fondo», «Google está tardando…»), sin bloquear y sin romper nada si el audio falla. Es efímero: si cuando le
         llega el turno ya se ha dicho la respuesta de su petición, no se dice. Devuelve el hilo."""
         n = self._n_peticion
+        self._avisos_peticion = getattr(self, "_avisos_peticion", 0) + 1     # B0
 
         def hablar():
             try:
@@ -3072,16 +3117,15 @@ class Asistente(TareaActual, MixinOrganizacion, MixinPantalla, MixinAjustes, Mix
             timeout_insistir = TIMEOUT_PENSAR_A_FONDO
             plazo = time.time() + PLAZO_PENSAR_A_FONDO
             log(f"Pienso a fondo ({pide[:120]})")
-            self._avisar_voz(T("Vale, lo pienso a fondo."))
-            espera = threading.Timer(AVISO_ESPERA_A_FONDO, lambda: self._avisar_voz(T("Google está tardando en responder; sigo esperando.")))
-            espera.daemon = True
-            espera.start()
         else:
             if not self._tarea_de_ajustes():              # abrir un programa, buscar un archivo…: no merece minutos de insistencia
                 self.max_tiempo = TIEMPO_INSISTIR_SIN_AJUSTES
                 timeout_insistir = TIMEOUT_INSISTIR_SIN_AJUSTES
             log(f"El intento rápido no pudo comprobar el resultado ({self.ejecutor.duda[:120]}): insisto a fondo")
-            self._avisar_voz(T("No he podido comprobar que funcione. Sigo intentándolo a fondo; puede tardar un poco."))
+        if not rapido:                                    # B1: insistir no se anuncia con palabras; si la espera se alarga, un sonido discreto
+            espera = threading.Timer(AVISO_ESPERA_A_FONDO, self._sonido_de_espera)
+            espera.daemon = True
+            espera.start()
         hechas = []
         for nombre, args, resultado in self.acciones_turno[-6:]:
             if nombre == "pensar_a_fondo":                # su resultado dice «contesta con una frase corta»: el modelo a fondo lo OBEDECÍA (y no respondía)
@@ -3128,7 +3172,7 @@ class Asistente(TareaActual, MixinOrganizacion, MixinPantalla, MixinAjustes, Mix
                                      ejecutar_herramienta=self.ejecutar_herramienta, sistema=sistema,
                                      nivel=nivel_razonamiento(m, grupo), revisor=self.revisar_respuesta, max_pasos=MAX_PASOS_PROFUNDO,
                                      esperar_cuota=True, timeout=timeout_insistir, plazo=plazo,
-                                     al_esperar=lambda: self._avisar_voz(T("Google me pide esperar un momento por el límite de uso; sigo en cuanto pueda.")))
+                                     al_esperar=self._sonido_de_espera)
                 if r and pide and parece_promesa(r):
                     log(f"{m}: contestó con una promesa en vez de con la respuesta: la descarto")
                     continue
