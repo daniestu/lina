@@ -507,7 +507,7 @@ def escuchar_mandos(al_pulsar, mantener=None):
 
 
 from lina.nucleo.ia import (  # noqa: F401
-    BucleDeHerramienta, Cancelado, NecesitaReglasCompletas, REGLAS_COMPLETAS, juicio_de_respuesta as IA_JUICIO, pide_hacer_ia as IA_PIDE_HACER, motivo_llamada, recoger_llamadas, recoger_ultima_respuesta, empezar_cuenta_de_llamadas, llamadas_de_la_peticion, DECISIONES_CONFIRMACION, DECISIONES_CUMPLIMIENTO, DECISIONES_INTERRUPCION, ESQUEMA_CONFIRMACION,
+    BucleDeHerramienta, Cancelado, NecesitaReglasCompletas, REGLAS_COMPLETAS, juicio_de_respuesta as IA_JUICIO, pide_hacer_ia as IA_PIDE_HACER, enlace_con_lo_dicho_ia as IA_ENLACE, motivo_llamada, recoger_llamadas, recoger_ultima_respuesta, empezar_cuenta_de_llamadas, llamadas_de_la_peticion, DECISIONES_CONFIRMACION, DECISIONES_CUMPLIMIENTO, DECISIONES_INTERRUPCION, ESQUEMA_CONFIRMACION,
     ESQUEMA_CUMPLIMIENTO, ESQUEMA_INTERRUPCION, HERRAMIENTA_BUSCAR, PROMPT_CONFIRMACION, PROMPT_CUMPLIMIENTO, PROMPT_INTERRUPCION,
     PROMPT_RESUMEN_WEB, _PROMESA, _abortar, _comprobar_cancelacion, _dormir, _espera_de_cuota,
     ver_imagen, _gasto_tarea, _id_pausa, _mini_consulta_ia, _mini_consulta_json, comprobar_tema, _pausa_modelo, _post_cancelable, _resumir_trozo, buscar_reserva, buscar_tavily, declaraciones_de_busqueda, hay_busqueda_tavily, hay_reserva, modo_busqueda, reserva_sin_clave,
@@ -621,6 +621,7 @@ class Asistente(TareaActual, MixinOrganizacion, MixinPantalla, MixinAjustes, Mix
         self.ejecutor.en_privado = lambda: self.modo_privado                 # A15: en modo privado no se guarda la salida de un fallo
         self.ejecutor.explicar_fallo = self._explicar_fallo_de_instalacion
         self.ejecutor.generalizar = self._generalizar_receta              # A16b: el nombre general de una receta que apunta el código
+        self.ejecutor.juzgar_enlace = self._juzgar_enlace                  # P7: si una acción se corresponde con lo dicho (lo entiende la IA)
         self.ejecutor.web_consultada = lambda: sum(1 for n, _, _ in (getattr(self, "acciones_turno", None) or []) if n in ("buscar_web", "leer_web"))  # P3b
         self.busquedas_turno = 0
         self.busquedas_hechas, self.forzar_busqueda = [], False
@@ -2880,8 +2881,20 @@ class Asistente(TareaActual, MixinOrganizacion, MixinPantalla, MixinAjustes, Mix
         return decision
 
     def _da_por_hecho(self, peticion, texto):
-        """B1: ¿la respuesta le dice al usuario que lo pedido está hecho? Sin respuesta de la IA, no: se queda su respuesta (vio el error en sus herramientas)."""
-        return self._juicio(peticion, texto) == "hecho"
+        """B1: ¿la respuesta le dice al usuario que lo pedido está hecho? Solo se pregunta con un hecho en contra. P7 (2026-12-09): si la IA no contesta,
+        deciden los hechos, no su texto (caso real: con Google saturado se dijo «Sonando» sin nada sonando); salvo que la respuesta le pregunte algo."""
+        decision = self._juicio(peticion, texto)
+        if decision is None and "?" not in str(texto):
+            log("No he podido saber si la respuesta lo da por hecho: deciden los hechos")
+            return True
+        return decision == "hecho"
+
+    def _juzgar_enlace(self, peticion, accion):
+        """P7: «corresponde», «no_se_entiende», «otra_cosa» o None. Una consulta corta por acción, solo cuando las letras no la enlazan con lo dicho."""
+        r = self._con_claves("mini", IA_ENLACE, peticion, accion, presupuesto=PRESUPUESTO_JUICIO_SEG)
+        decision = r["decision"] if r else None
+        log(f"¿La acción es lo que pediste? (lo entiende la IA): {decision or 'sin respuesta'}")
+        return decision
 
     def _sonido_de_espera(self):
         """B1: mientras insiste, nada de palabras; si la espera pasa de AVISO_ESPERA_A_FONDO, un sonido corto y bajo, una vez, para saber que sigue."""

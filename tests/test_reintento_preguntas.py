@@ -287,7 +287,7 @@ def test_un_429_de_la_gratuita_pasa_a_la_de_pago_con_herramientas(monkeypatch):
     assert r == "Hecho con la de pago." and vistas == [("GRATIS", True), ("PAGO", True)]
 
 
-# ---------------------------------------------------------------- P2 (2026-12-10): «Instálame Fropnicador» no es una pregunta
+# ---------------------------------------------------------------- P2 (2026-12-09): «Instálame Fropnicador» no es una pregunta
 FROPNICADOR = "Instálame Fropnicador."
 
 

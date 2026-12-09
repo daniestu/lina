@@ -68,7 +68,9 @@ def pide_hacer(texto):
 
 
 # Lo que devuelve una herramienta cuando NO ha hecho lo que se le pedía
-_NO_HECHO = re.compile(r"^(?:BLOQUEADO|NO ABIERTO|TOPE ALCANZADO|No |Falta |Hay varios|Intenté |La herramienta ha fallado|Error|código de salida: [1-9])")
+_NO_HECHO = re.compile(r"^(?:BLOQUEADO|YA BLOQUEADO|NO EJECUTADO|NO ABIERTO|TOPE ALCANZADO|No |Falta |Hay varios|Intenté |La herramienta ha fallado|Error|"
+                       r"código de salida: [1-9])")
+_NOTA_PARA_LA_IA = re.compile(r"^(?:YA BLOQUEADO|NO EJECUTADO)")       # lo que el código le dice a la IA: no es el motivo que se le dice al usuario
 
 
 def sin_efecto(acciones, es_lectura):
@@ -80,7 +82,8 @@ def sin_efecto(acciones, es_lectura):
             continue
         if not EJ.esta_preparado(resultado) and not _NO_HECHO.match(str(resultado)):   # M4: lo preparado lo dice quien lo preparó
             return False, ""
-        motivo = str(resultado)
+        if not motivo or not _NOTA_PARA_LA_IA.match(str(resultado)):
+            motivo = str(resultado)
     return True, motivo
 
 

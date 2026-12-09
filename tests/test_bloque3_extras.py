@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (C) 2026 Lina contributors
-"""Bloque 3 de «Lina menos pesada» (2026-12-10), lo que quedaba apuntado. (1) Si una orden no encuentra una ruta porque la IA supuso el nombre
+"""Bloque 3 de «Lina menos pesada» (2026-12-09), lo que quedaba apuntado. (1) Si una orden no encuentra una ruta porque la IA supuso el nombre
 («~/.cache/Frobnicador» con la carpeta «frobnicador»), el resultado le dice qué hay de verdad con un nombre parecido: un hecho del sistema de archivos.
 (2) La consulta de «¿qué dice la respuesta?» prueba el otro modelo si el primero no contesta (con Google saturado agotaba sus 4 s y no se insistía).
 Con carpetas en tmp_path; sin red ni IA."""
@@ -41,7 +41,7 @@ def test_el_juicio_prueba_el_otro_modelo_si_el_primero_no_contesta(monkeypatch):
 
 
 def test_el_tope_sigue_a_lo_que_tarda_google_ahora(monkeypatch):
-    """Medido el 2026-12-10: con las llamadas tardando 7–10 s, la consulta con 4 s fijos no contestó ni una vez y no se insistió."""
+    """Medido el 2026-12-09: con las llamadas tardando 7–10 s, la consulta con 4 s fijos no contestó ni una vez y no se insistió."""
     from lina.nucleo import ia as IA
     monkeypatch.setattr(IA, "_llamadas", [(1.2, "ok"), (7.4, "ok"), (4.0, "red")])
     assert IA.tope_segun_lo_que_tarda(4, 10) == 7.4                                # la última que respondió

@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (C) 2026 Lina contributors
-"""P3b («Lina menos pesada», 2026-12-10): lo que pides poner se busca primero TAL CUAL lo dijiste. Caso real: dijiste «Fallaboy» (Swan Fyahbwoy), la IA
+"""P3b («Lina menos pesada», 2026-12-09): lo que pides poner se busca primero TAL CUAL lo dijiste. Caso real: dijiste «Fallaboy» (Swan Fyahbwoy), la IA
 pidió «Fall Out Boy» y sonó otro artista. Si la IA lo cambia, se busca lo dicho; si no tiene coincidencia, no se pone lo que ella supuso: tiene que
 investigarlo en la web y decir qué ha entendido. Lo genérico («algo de rock», «música relajante») y lo que solo añade («Queen») se pone como siempre.
 Se decide por cómo está formada la consulta, sin listas. Casos inventados; sin red ni música."""

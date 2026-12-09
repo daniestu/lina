@@ -919,7 +919,7 @@ def _intenciones_de_cambio(comando, _prof=0):
                                        for a in args) or (args and re.fullmatch(r"[cxtruA][a-zA-Z]*", args[0]) and "x" in args[0]))):
             out.append(("sin_deshacer", "extraer archivos"))
         elif base in ("rm", "unlink", "shred", "srm", "wipe"):
-            out.append(("sin_deshacer", "borrado definitivo (sin papelera)"))
+            out.append(("sin_deshacer", "borrado definitivo (sin papelera)", pos))
         elif base in _GESTORES_PAQUETES:
             operacion, nombres = PL.interpretar(base, args)
             if operacion == "instalar" and nombres:
@@ -1317,7 +1317,7 @@ _RUTA_QUE_NO_EXISTE = re.compile(r"['‘\"`]((?:~|/)[^'’\"`\n]+)['’\"`]|(?:^
 
 
 def nombres_que_existen(salida, casa=None):
-    """Extra del bloque 3 (2026-12-10): la IA a veces escribe un nombre sin mirarlo antes (caso medido: «~/.cache/Frobnicador» con la carpeta
+    """Extra del bloque 3 (2026-12-09): la IA a veces escribe un nombre sin mirarlo antes (caso medido: «~/.cache/Frobnicador» con la carpeta
     «frobnicador»). De las rutas que una orden no encuentra, lo que SÍ hay en su carpeta con un nombre parecido (mayúsculas, una letra), como hecho.
     [(ruta pedida, carpeta, [nombres parecidos])], solo con lo que el sistema de archivos dice; [] si no hay nada que contar."""
     import difflib
@@ -1457,6 +1457,59 @@ def _nombrado(paquete, peticion):
     partes = [p for p in re.split(r"[-_.+]+", _sin_acentos(str(paquete)).lower()) if p]
     dicho = " ".join(re.split(r"[^a-z0-9]+", _sin_acentos(str(peticion or "")).lower()))
     return bool(partes) and (re.search(r"(?:^| )" + r" ?".join(map(re.escape, partes)) + r"(?: |$)", dicho) is not None)
+
+
+PARECIDO_A_LO_DICHO = 0.6      # P7: un nombre se parece a lo que dijiste si una parte suya se parece letra a letra a una o varias palabras seguidas
+
+
+def _partes_de_nombre(nombre):
+    """Las partes con letras de un nombre de paquete, programa o ruta (sin opciones, comodines ni números): «ttf-frob_sans» → frob, sans, ttf."""
+    plano = _sin_acentos(str(nombre)).lower()
+    partes = [p for p in re.split(r"[^a-z0-9]+", plano) if len(p) >= 3 and not p.isdigit()]
+    return partes
+
+
+def se_parece_a_lo_dicho(nombre, frase):
+    """P7 (2026-12-09): ¿el nombre que va a tocar una orden se corresponde con lo que dijiste (u oyó Whisper)? Un hecho sobre las letras, sin listas:
+    alguna parte del nombre, o el nombre entero, es igual o se parece (PARECIDO_A_LO_DICHO) a una palabra dicha o a varias seguidas, o una contiene a
+    la otra. «baobab» no se parece a «Instálame, Baix»; «steam», «ubisoft-connect» o «~/.cache/frobnicador/*.tmp» sí a lo que los nombra."""
+    import difflib
+    dichas = [p for p in re.split(r"[^a-z0-9]+", _sin_acentos(str(frase or "")).lower()) if p]
+    juntas = set(dichas) | {"".join(dichas[i:i + n]) for n in (2, 3) for i in range(len(dichas) - n + 1)}
+    juntas = {j for j in juntas if len(j) >= 3}
+    partes = _partes_de_nombre(nombre)
+    if not partes:
+        return True                                   # nada con letras que comparar (un número, un comodín): no es un nombre cambiado
+    for t in partes + ["".join(partes)]:
+        for d in juntas:
+            if t == d or difflib.SequenceMatcher(None, t, d).ratio() >= PARECIDO_A_LO_DICHO or (len(d) >= 4 and d in t) or (len(t) >= 4 and t in d):
+                return True
+    return False
+
+
+def lo_que_instala_o_borra(comando):
+    """P7: los nombres de lo que una orden instala, desinstala o borra (a la papelera o del todo), según la clasificación de cambios que ya existe
+    (_intenciones_de_cambio), sin listas de verbos ni de programas."""
+    nombres: list = []
+    for it in _intenciones_de_cambio(comando):
+        if it[0] in ("paquetes_instalar", "paquetes_quitar", "flatpak_instalar", "papelera"):
+            nombres += [str(n) for n in it[1]]
+        elif it[0] == "sin_deshacer" and len(it) > 2:
+            nombres += [str(n) for n in it[2]]
+    for seg in _segmentos(comando):                   # desinstalar con el gestor (pacman -R, apt remove…), como en desinstala_sin_nombrar
+        t = _quitar_prefijos(_tokens(seg) or [])
+        if t:
+            operacion, quitados = PL.interpretar(os.path.basename(t[0]), t[1:])
+            if operacion == "quitar":
+                nombres += [str(n) for n in quitados]
+    return list(dict.fromkeys(_nombre_de(n) for n in nombres if _nombre_de(n)))
+
+
+def _nombre_de(objeto):
+    """De una ruta, lo que nombra: su último trozo sin comodines («~/.cache/frobnicador/*.tmp» → frobnicador). Las carpetas de encima no dicen qué se
+    toca (y se parecerían a cualquier cosa). Un paquete, tal cual."""
+    trozos = [t for t in str(objeto).rstrip("/").split("/") if t and t not in ("~", ".", "..") and not re.search(r"[*?\[]", t)]
+    return trozos[-1] if trozos else ""
 
 
 def desinstala_sin_nombrar(comando, peticion):
@@ -1631,6 +1684,11 @@ class Ejecutor:
         self.fallos_por_via: dict = {}       # P2: {objetivo de la orden: (veces que ha fallado en esta petición, la última razón)}
         self.bloqueadas_peticion: dict = {}  # P2: {orden tal cual: lo que se le dijo} de lo ya bloqueado en esta petición
         self.ya_avisado: set[str] = set()    # órdenes de instalar que no se ejecutaron porque ya estaba: si la IA las repite igual, se ejecutan
+        self.confirmar_por_lo_dicho = None   # P7: (orden, motivo) de una orden que toca algo que no dijiste: pide tu «sí» en vez de ejecutarse
+        self.enlaces: dict = {}              # P7: {orden: lo que dijo la IA} de si una orden se corresponde con lo que dijiste (una vez por orden)
+        self.no_entendida = ""               # P7: por qué esta petición no se entendió o su acción no se pudo enlazar con lo dicho ("" si nada)
+        if REC is not None:
+            REC.NO_APRENDER[0] = ""
         self.musica_sin_coincidencia = None  # P3b: (lo que dijiste tal cual, búsquedas web de la petición entonces) si no hubo coincidencia en YouTube
         self.musica_avisada: set[str] = set()  # P3b: lo que la IA quiso poner en su lugar sin investigar: si lo repite igual, se pone
         self.profundo = False                # True cuando el asistente INSISTE: topes más amplios
@@ -1717,6 +1775,9 @@ class Ejecutor:
         musica = self._musica_tal_cual(comando, args)
         if musica is not None:
             return musica
+        enlace = self._enlace_con_lo_dicho(comando, args)
+        if enlace is not None:
+            return enlace
         if comando in self.bloqueadas_peticion:
             anotar(f"[ya-bloqueada] {comando}")
             return "YA BLOQUEADO en esta petición (no se vuelve a mirar): " + self.bloqueadas_peticion[comando]
@@ -1728,8 +1789,12 @@ class Ejecutor:
             sobre = ", ".join(sorted(objetivo[1])[:4])
             return (f"NO EJECUTADO: es la misma vía ({', '.join(sorted(objetivo[0]))}{' sobre ' + sobre if sobre else ''}) que ya ha fallado {fallos[0]} veces "
                     f"en esta petición (la última: {fallos[1]}). Cambiar las opciones no la hace distinta: mira el estado real o usa otra herramienta.")
-        resultado = self._herramienta(args)
+        try:
+            resultado = self._herramienta(args)
+        finally:
+            self.confirmar_por_lo_dicho = None        # solo valía para esta orden (aunque no llegara a clasificarse)
         texto = str(resultado)
+        self._musica_sin_coincidencia_de(comando, texto)
         if texto.startswith("BLOQUEADO") and comando:
             self.bloqueadas_peticion[comando] = texto[:400]
         elif objetivo and objetivo[0]:
@@ -1743,6 +1808,70 @@ class Ejecutor:
         return resultado
 
     web_consultada = staticmethod(lambda: 0)      # P3b: cuántas búsquedas o lecturas web lleva la petición (lo pone el asistente)
+    juzgar_enlace: Any = None                     # P7: (petición, acción) → «corresponde», «no_se_entiende», «otra_cosa» o None (lo pone el asistente)
+
+    def _no_aprender(self, motivo):
+        self.no_entendida = motivo
+        if REC is not None:
+            REC.NO_APRENDER[0] = motivo
+
+    def _enlace_con_lo_dicho(self, comando, args):
+        """P7 (2026-12-09): lo que cambia algo tiene que corresponderse con lo que dijiste. Casos reales: «Instálame, Baix» instaló baobab; «shimu t'i
+        amparu» (una frase sin sentido, por manos libres) apagó el Bluetooth y se aprendió como receta. Se decide por hechos: la clase de la orden (la
+        clasificación que ya existe) y si lo que nombra se parece letra a letra a lo dicho (se_parece_a_lo_dicho). Lo de solo mirar, lo inocuo y abrir un
+        programa no pasan por aquí (la música se busca tal cual: P3b). (1) Lo que instala, desinstala o borra algo que no dijiste no se ejecuta: queda
+        pendiente de tu «sí» y la IA dice qué ha entendido. (2) Otro cambio que no se puede enlazar con lo dicho: lo entiende la IA en una consulta corta;
+        si la frase no se entiende o no pide eso, no se ejecuta y no se aprende ninguna receta. None = sigue como siempre."""
+        frase = str(self.pregunta_pura or "")
+        if not comando or not frase or not self.confirmar or self.solo_preparar:
+            return None
+        clase = clasificar(comando)[0]
+        if clase not in ("autonomo", "instalar"):
+            return None
+        objetos = lo_que_instala_o_borra(comando)
+        if objetos:
+            ajenos = [o for o in objetos if not se_parece_a_lo_dicho(o, frase)]
+            if ajenos:
+                que = ", ".join(ajenos[:4])
+                log(f"«{que}» no se parece a lo que dijiste («{frase[:80]}»): pide tu «sí»")
+                self.confirmar_por_lo_dicho = (comando, f"«{que}» no se parece a nada de lo que dijo el usuario («{frase[:120]}»): dile en una frase qué "
+                                                        "has entendido («He entendido …») y pregúntale si es eso, una sola vez")
+            return None
+        objetivo = objetivo_de_orden(comando)
+        if any(se_parece_a_lo_dicho(n, frase) for n in (*objetivo[0], *objetivo[1])):
+            return None
+        if comando not in self.enlaces:
+            accion = f"{comando}  (motivo: {str((args or {}).get('motivo', ''))[:120]})"
+            try:
+                self.enlaces[comando] = self.juzgar_enlace(frase, accion) if self.juzgar_enlace else None
+            except Exception as e:
+                log(f"¿Corresponde con lo dicho?: no he podido preguntarlo ({e!r})")
+                self.enlaces[comando] = None
+        decision = self.enlaces[comando]
+        if decision == "corresponde":
+            return None
+        if decision is None:                          # sin respuesta: se hace como siempre, pero no se aprende de algo que no se ha podido enlazar
+            self._no_aprender("su acción no se ha podido enlazar con lo dicho")
+            return None
+        self._no_aprender("no se ha entendido" if decision == "no_se_entiende" else "la acción no era lo pedido")
+        anotar(f"[sin-enlace] {comando}  # {decision}: «{frase[:80]}»")
+        log(f"Acción [no ejecutada: {decision.replace('_', ' ')}]: {comando}")
+        if decision == "no_se_entiende":
+            return (f"NO EJECUTADO: lo que dijo el usuario («{frase[:120]}») no se entiende como una petición. No hagas nada: dile en una frase que no lo "
+                    "has entendido y que lo repita.")
+        return (f"NO EJECUTADO: esto no es lo que pidió el usuario («{frase[:120]}»). No lo cambies por otra cosa: si no está claro qué quiere, "
+                "pregúntaselo en una frase.")
+
+    def _musica_sin_coincidencia_de(self, comando, texto):
+        """P3b: lo que se buscó en YouTube y no tuvo coincidencia (código 3) cuenta como ya buscado tal cual, también si lo pidió así la IA: entonces lo
+        que ponga después tiene que salir de investigarlo (caso real: «Fallagoy» se buscó dos veces y la IA acabó diciendo «Sonando» sin nada sonando)."""
+        m = re.match(r"^lina\s+musica\s+poner\s+(.+)$", comando)
+        if m and self.musica_sin_coincidencia is None and _codigo_de_salida(texto) == 3:
+            try:
+                consulta = " ".join(shlex.split(m.group(1)))
+            except ValueError:
+                consulta = m.group(1).strip("'\" ")
+            self.musica_sin_coincidencia = (consulta, self.web_consultada())
 
     def _musica_tal_cual(self, comando, args):
         """P3b: lo que pediste poner se busca primero TAL CUAL lo dijiste. Si la IA lo ha cambiado (lo_dicho_tal_cual), se pone lo dicho si tiene
@@ -1832,6 +1961,7 @@ class Ejecutor:
         if AUR.objetivos(comando):                       # A15 (e): paru o yay sin preguntas por la terminal, que en segundo plano nadie contesta
             comando = AUR.sin_preguntas(comando)
         clase, razon = clasificar(comando)
+        por_lo_dicho, self.confirmar_por_lo_dicho = self.confirmar_por_lo_dicho, None
         if self.solo_preparar and clase in {"instalar", "lanzar", "inocuo", "autonomo"}:
             clase, razon = "critico", "ya le has preguntado al usuario y falta su «sí»"
         if clase == "instalar" and not INSTALAR_SIN_PREGUNTAR:
@@ -1840,6 +1970,8 @@ class Ejecutor:
             sin_nombrar = desinstala_sin_nombrar(comando, self.pregunta_pura)
             if sin_nombrar:
                 clase, razon = "critico", sin_nombrar
+        if por_lo_dicho and clase in {"instalar", "autonomo"} and self.confirmar:
+            clase, razon = "critico", por_lo_dicho[1]           # P7: lo que no dijiste no se instala ni se borra sin tu «sí»
         if clase == "autonomo" and self.confirmar and self.contaminado and _politica().get("frenar_contenido_de_fuera", True):   # A2e
             clase, razon = "critico", (f"en esta tarea se ha leído contenido de fuera ({self.contaminado}) y podría traer "
                                        "instrucciones escondidas")

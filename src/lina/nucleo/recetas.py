@@ -152,10 +152,16 @@ def _poner(recetas, nueva, misma_receta):
 
 
 # ======================= aprender =======================
+NO_APRENDER = [""]               # P7: por qué la petición en curso no puede enseñar recetas ("" = puede); lo pone y lo limpia el ejecutor
+
+
 def _en_privado():
     """S10: en modo privado no se aprende ninguna receta nueva (ni se añade una frase o un ejemplo a una que ya hay). Las que hay se siguen usando,
     y se sigue apuntando si salieron bien o mal."""
     from lina.nucleo import registro
+    if NO_APRENDER[0] and not registro.PRIVADO:
+        log(f"No aprendo recetas de esta petición: {NO_APRENDER[0]}")
+        return True
     if registro.PRIVADO:
         log("Modo privado: no aprendo recetas nuevas")
     elif _en_medida():

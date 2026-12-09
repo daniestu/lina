@@ -95,14 +95,16 @@ def test_con_un_fallo_y_una_respuesta_que_lo_da_por_hecho_se_dice_una_vez_y_brev
     assert a._con_claves.call_count == 1                                     # una sola consulta por respuesta
 
 
-def test_con_un_fallo_la_respuesta_honesta_se_queda_y_sin_ia_tambien(asistente):
+def test_con_un_fallo_la_respuesta_honesta_se_queda_y_sin_ia_deciden_los_hechos(asistente):
     a, _ = asistente
     a.ejecutor.duda = "el comando «x» terminó con error (código 1)"
     a._con_claves = MagicMock(return_value={"decision": "otra", "modelo": "m"})
     texto = "No he encontrado ninguna canción con ese nombre. ¿Cómo se llama?"
     assert a._honestidad_de_lo_hecho(texto) == texto
-    a._n_peticion, a._con_claves = 2, MagicMock(return_value=None)          # la IA no contesta: se queda lo que dijo (vio el error)
-    assert a._honestidad_de_lo_hecho("Hecho.") == "Hecho."
+    a._n_peticion, a._con_claves = 2, MagicMock(return_value=None)          # P7: la IA no contesta: deciden los hechos, no su texto
+    assert a._honestidad_de_lo_hecho("Hecho.") == "No lo he conseguido: el último comando terminó con error."
+    a._n_peticion = 3
+    assert a._honestidad_de_lo_hecho(texto) == texto                         # salvo que le pregunte algo al usuario
 
 
 def test_la_consulta_de_que_dice_la_respuesta_es_de_la_ia_y_no_ve_mas_que_la_peticion_y_la_respuesta(monkeypatch):

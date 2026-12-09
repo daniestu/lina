@@ -280,7 +280,7 @@ def _plano(palabra):
 
 
 def lo_dicho_tal_cual(consulta, frase):
-    """P3b (2026-12-10): si la IA ha CAMBIADO lo que dijiste antes de buscarlo, la consulta con tus palabras en su lugar; si no, None. Caso real: dijiste
+    """P3b (2026-12-09): si la IA ha CAMBIADO lo que dijiste antes de buscarlo, la consulta con tus palabras en su lugar; si no, None. Caso real: dijiste
     «Fallaboy» (Swan Fyahbwoy), la IA pidió «Fall Out Boy» y sonó otro artista. Se decide por cómo está formada la consulta, sin listas: las palabras de
     la consulta que no dijiste, si se parecen (letra a letra) a unas que dijiste y la IA ha quitado, son un cambio; las que solo añade («Queen» a
     «Bohemian Rhapsody») o lo genérico que ya dijiste («algo de rock» → «rock») se quedan como están."""

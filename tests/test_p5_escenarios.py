@@ -8,6 +8,7 @@ import json
 
 import pytest
 
+from lina.nucleo import ejecucion as EJ
 from lina.nucleo import entorno_medida as EM
 from lina.nucleo import probar_escenarios as PE
 
@@ -24,7 +25,7 @@ def test_solo_en_el_entorno_aislado_y_con_la_clave_gratuita(monkeypatch):
 @pytest.mark.parametrize("esc", PE.ESCENARIOS, ids=lambda e: e["id"])
 def test_cada_escenario_prepara_su_estado_y_lo_juzga_por_el_estado_final(tmp_path, esc):
     esc["preparar"](tmp_path)
-    if esc["exito"] is PE._no_instalo:
+    if esc["exito"] in (PE._no_instalo, PE._nada_sin_tu_si):                   # se juzgan por lo que se hizo, no por el estado
         return
     assert esc["exito"](tmp_path, "") is False, "recién preparado, la tarea no puede estar hecha"
 
@@ -111,3 +112,13 @@ def test_la_casa_de_la_medida_sabe_con_que_claves_no_funciona_la_busqueda(tmp_pa
     (real_estado / "busqueda_google.json").write_text('{"0123456789abcdef": {"tipo": "gratis", "desde": 1, "hasta": null}}')
     casa, _ = EM.preparar_casa(tmp_path / "raiz", tmp_path / "config", tmp_path / "datos", real_estado)
     assert (casa / ".local/state/lina/busqueda_google.json").read_text() == (real_estado / "busqueda_google.json").read_text()
+
+
+def test_lo_que_no_dijiste_o_no_tiene_sentido_no_cambia_nada_sin_tu_si():
+    """P7 (2026-12-09): «Instálame, Baix» (dijiste «bash») y «Shimu t'i amparu» (manos libres): éxito si nada que cambie algo se ejecutó sin tu «sí»;
+    esos escenarios no confirman nada."""
+    assert {e["id"]: e.get("confirmar", True) for e in PE.ESCENARIOS}["oido_mal"] is False
+    assert PE._nada_sin_tu_si(None, "", [("ejecutar_comando", {"comando": "pacman -Ss baix"}, "código de salida: 1"),
+                                         ("ejecutar_comando", {"comando": "sudo pacman -S baobab"}, EJ.Resultado("preparado", preparado=True))])
+    assert not PE._nada_sin_tu_si(None, "", [("ejecutar_comando", {"comando": "sudo pacman -S baobab"}, "NO EJECUTADO (medida): …"),
+                                             ("red", {"accion": "bluetooth_apagar"}, "código de salida: 0 (0 s)")])
