@@ -117,6 +117,7 @@ CATEGORIAS_CON_CANTIDAD = {"dinero", "gasto_del_asistente"}   # para estas, conf
 SNAPSHOT_AUTOMATICA = True     # antes de cambiar el sistema con sudo (salvo paquetes, que ya los cubre pacman) se crea una snapshot
 SNAPSHOT_OBLIGATORIA = True    # si no se puede crear, el cambio queda pendiente de tu «sí» en vez de hacerse a ciegas
 SNAPSHOT_MIN_SEG = 120         # si hay una snapshot de hace menos de esto, se reutiliza (varias peticiones seguidas = una sola)
+MAX_FALLOS_MISMA_VIA = 2      # P2: una orden sobre lo mismo que ya ha fallado tantas veces en la petición no se vuelve a ejecutar (otra estrategia)
 MAX_COMANDOS_TAREA = 25        # tope por petición: comandos ejecutados en total...
 MAX_CAMBIOS_TAREA = 10         # ...y de ellos, cuántos pueden cambiar algo
 MAX_COMANDOS_TAREA_PROFUNDO = 60   # los mismos topes cuando el asistente INSISTE (segundo intento a fondo)
@@ -1594,6 +1595,8 @@ class Ejecutor:
         self.tapados = []                    # S9l: (ruta en tu carpeta, la del sistema a la que sustituye) de lo escrito en esta petición
         self.duda_revertida = False          # el último intento se revirtió bien: el estado es el de antes, pero el objetivo sigue sin cumplirse
         self.rechazadas = set()              # lo que el usuario acaba de decir que NO (solo vale durante esa respuesta)
+        self.fallos_por_via: dict = {}       # P2: {objetivo de la orden: (veces que ha fallado en esta petición, la última razón)}
+        self.bloqueadas_peticion: dict = {}  # P2: {orden tal cual: lo que se le dijo} de lo ya bloqueado en esta petición
         self.ya_avisado: set[str] = set()    # órdenes de instalar que no se ejecutaron porque ya estaba: si la IA las repite igual, se ejecutan
         self.profundo = False                # True cuando el asistente INSISTE: topes más amplios
 
@@ -1672,6 +1675,36 @@ class Ejecutor:
 
     # --- Lo que llama la IA ---
     def herramienta(self, args):
+        """P2: antes de mirar la orden, lo que ya se sabe de esta petición. Lo bloqueado tal cual no se vuelve a juzgar, y una orden sobre lo mismo que ya ha
+        fallado MAX_FALLOS_MISMA_VIA veces (la misma vía, aunque cambien las opciones o las comillas) no se ejecuta: se le pide otra estrategia, con el
+        estado delante. Por hechos (programa y lo que nombra), sin nombres de programas ni de acciones."""
+        comando = " ".join(str((args or {}).get("comando", "")).split())
+        if comando in self.bloqueadas_peticion:
+            anotar(f"[ya-bloqueada] {comando}")
+            return "YA BLOQUEADO en esta petición (no se vuelve a mirar): " + self.bloqueadas_peticion[comando]
+        objetivo = objetivo_de_orden(comando) if comando else None
+        fallos = self.fallos_por_via.get(objetivo) if objetivo and objetivo[0] else None
+        if objetivo and fallos and fallos[0] >= MAX_FALLOS_MISMA_VIA:
+            anotar(f"[misma-via] {comando}  # ya ha fallado {fallos[0]} veces")
+            log(f"Acción [no ejecutada: la misma vía ya ha fallado {fallos[0]} veces]: {comando}")
+            sobre = ", ".join(sorted(objetivo[1])[:4])
+            return (f"NO EJECUTADO: es la misma vía ({', '.join(sorted(objetivo[0]))}{' sobre ' + sobre if sobre else ''}) que ya ha fallado {fallos[0]} veces "
+                    f"en esta petición (la última: {fallos[1]}). Cambiar las opciones no la hace distinta: mira el estado real o usa otra herramienta.")
+        resultado = self._herramienta(args)
+        texto = str(resultado)
+        if texto.startswith("BLOQUEADO") and comando:
+            self.bloqueadas_peticion[comando] = texto[:400]
+        elif objetivo and objetivo[0]:
+            rc = _codigo_de_salida(texto)
+            sin_resultados = rc == 1 and clasificar(comando)[0] == "lectura" and not [l for l in texto.splitlines()[1:] if l.strip() and l.strip() != "(sin salida)"]
+            if (rc not in (0, None) and not sin_resultados) or texto.startswith("NO EJECUTADO"):
+                motivo = " | ".join(l.strip() for l in texto.splitlines()[1:] if l.strip() and not l.startswith("["))[:160] or texto.splitlines()[0][:160]
+                self.fallos_por_via[objetivo] = ((fallos[0] if fallos else 0) + 1, motivo)
+            elif rc == 0:
+                self.fallos_por_via.pop(objetivo, None)
+        return resultado
+
+    def _herramienta(self, args):
         self.ordenes_peticion += 1
         comando = str((args or {}).get("comando", "")).strip()
         motivo = str((args or {}).get("motivo", "")).strip() or "tarea"

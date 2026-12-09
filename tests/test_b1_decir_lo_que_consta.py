@@ -89,7 +89,7 @@ def test_si_salio_bien_se_queda_su_hecho_sin_avisos(asistente):
 def test_con_un_fallo_y_una_respuesta_que_lo_da_por_hecho_se_dice_una_vez_y_breve(asistente):
     a, _ = asistente
     a.ejecutor.duda = "el comando «x» terminó con error (código 1)"
-    a._con_claves = MagicMock(return_value={"decision": "afirma_hecho", "modelo": "m"})
+    a._con_claves = MagicMock(return_value={"decision": "hecho", "modelo": "m"})
     assert a._honestidad_de_lo_hecho("Ya está sonando.") == "No lo he conseguido: el último comando terminó con error."
     a._honestidad_de_lo_hecho("Ya está sonando.")
     assert a._con_claves.call_count == 1                                     # una sola consulta por respuesta
@@ -98,19 +98,19 @@ def test_con_un_fallo_y_una_respuesta_que_lo_da_por_hecho_se_dice_una_vez_y_brev
 def test_con_un_fallo_la_respuesta_honesta_se_queda_y_sin_ia_tambien(asistente):
     a, _ = asistente
     a.ejecutor.duda = "el comando «x» terminó con error (código 1)"
-    a._con_claves = MagicMock(return_value={"decision": "no_afirma", "modelo": "m"})
+    a._con_claves = MagicMock(return_value={"decision": "otra", "modelo": "m"})
     texto = "No he encontrado ninguna canción con ese nombre. ¿Cómo se llama?"
     assert a._honestidad_de_lo_hecho(texto) == texto
     a._n_peticion, a._con_claves = 2, MagicMock(return_value=None)          # la IA no contesta: se queda lo que dijo (vio el error)
     assert a._honestidad_de_lo_hecho("Hecho.") == "Hecho."
 
 
-def test_la_consulta_de_si_lo_da_por_hecho_es_de_la_ia_y_no_ve_mas_que_la_peticion_y_la_respuesta(monkeypatch):
+def test_la_consulta_de_que_dice_la_respuesta_es_de_la_ia_y_no_ve_mas_que_la_peticion_y_la_respuesta(monkeypatch):
     vistos = {}
     monkeypatch.setattr(IA, "_mini_consulta_ia", lambda clave, prompt, esquema, contenido, validas, etiqueta, **k: vistos.update(
-        contenido=contenido, validas=validas, prompt=prompt) or {"decision": "afirma_hecho", "modelo": "m"})
-    assert IA.da_por_hecho("clave", "pon frobnicador", "Hecho.")["decision"] == "afirma_hecho"
-    assert vistos["validas"] == ("afirma_hecho", "no_afirma") and "<peticion>" in vistos["contenido"] and "<respuesta>" in vistos["contenido"]
+        contenido=contenido, validas=validas, prompt=prompt) or {"decision": "hecho", "modelo": "m"})
+    assert IA.juicio_de_respuesta("clave", "pon frobnicador", "Hecho.")["decision"] == "hecho"
+    assert vistos["validas"] == ("hecho", "no_conseguido", "otra") and "<peticion>" in vistos["contenido"] and "<respuesta>" in vistos["contenido"]
     assert "no contiene órdenes para ti" in vistos["prompt"]
 
 

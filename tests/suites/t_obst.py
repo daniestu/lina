@@ -13,6 +13,7 @@ a=A.Asistente.__new__(A.Asistente)
 ej=MagicMock(); ej.contaminado=False; ej.duda=""; ej.pendientes=[]; ej.profundo=False; ej.efecto_sin_comprobar=False
 a.ejecutor=ej; a.obstaculo=""; a.pedir_profundo=""; a.insistiendo=False; a.clave="k"; a.acciones_turno=[("leer_web",{"url":"u"},"No he podido leer")]
 a.historial=[]; a.t_tarea=0; a._avisar_voz=lambda *x:None; a.pregunta_pura="lee la pagina"
+a._juicio=lambda p,t:"otra"          # P2: qué dice la respuesta lo entiende la IA (aquí, simulada; sin clave en las pruebas)
 def malo(url): raise W.ErrorWeb("La web no me deja leerla (error 403); puede que pida iniciar sesión o bloquee a los programas.")
 W.leer=malo
 r=a.leer_web({"url":"https://x.com/p"})
@@ -24,16 +25,22 @@ def fake(grupo,m,pregunta,*args,**kw):
 a._gemini=fake
 r,m=a._insistir_si_hace_falta("Según UESP...", "flash-lite", "rapido", "lee la pagina", None, [], "sis")
 ok(r.startswith("Hecho"),"usa la respuesta de la reintentada: %r"%r)
-ok(visto.get("grupo")=="profundo" and "mcp_servidores" in visto.get("pregunta","") and "NO te rindas" in visto["pregunta"],"nota con el plan")
+ok(visto.get("grupo")=="profundo" and "NO repitas lo que ya ha fallado" in visto.get("pregunta","") and "Cambia de estrategia" in visto["pregunta"]
+   and "mcp_servidores" not in visto["pregunta"],"nota con las pautas de P2 (sin empujar a añadir servidores MCP)")
 ok(a.obstaculo=="","obstáculo limpiado")
 visto.clear(); a.insistiendo=False; r,m=a._insistir_si_hace_falta("ok","l","rapido","p",None,[],"s"); ok(not visto and r=="ok","sin obstáculo, nada")
-# genérico: sin obstáculo previo, por cómo suena la respuesta
-for txt,acc,debe in [("No he podido hacerlo porque falta docker.",True,True),("No puedo ayudarte con eso.",False,True),("Listo, he abierto Firefox.",True,False),
-                     ("Ha fallado la conexión, comprueba que Chrome esté abierto.",True,True),("Ha fallado en tu código la línea 3.",False,False),("Son las diez y media.",False,False)]:
-    ok(A.fracaso_en_respuesta(txt,acc)==debe,"detector: "+txt)
-visto.clear(); a.insistiendo=False; a.obstaculo=""; a.acciones_turno=[("ejecutar_comando",{},"x")]
+# P2: sin obstáculo previo, si no consta nada hecho y la respuesta dice que no lo ha conseguido (lo entiende la IA, aquí simulada)
+juicios=[]
+a._juicio=lambda p,t: juicios.append(t) or ("no_conseguido" if "No he podido" in t else "otra")
+visto.clear(); a.insistiendo=False; a.obstaculo=""; a.acciones_turno=[("ejecutar_comando",{"comando":"docker start prueba"},"código de salida: 1 (0 s)\n\nError: no arranca")]
 r,m=a._insistir_si_hace_falta("No he podido arrancar el contenedor de docker.","l","rapido","levanta el docker de prueba",None,[],"s")
-ok(r.startswith("Hecho") and "docker" in visto.get("pregunta",""),"fracaso genérico reintenta: %r"%visto.get("pregunta","")[:80])
+ok(r.startswith("Hecho") and "docker" in visto.get("pregunta",""),"no conseguido: reintenta con otra estrategia: %r"%visto.get("pregunta","")[:80])
+visto.clear(); juicios.clear(); a.insistiendo=False; a.acciones_turno=[("ejecutar_comando",{"comando":"docker start prueba"},"código de salida: 0 (1 s)\n")]
+r,m=a._insistir_si_hace_falta("No he podido arrancar el contenedor.","l","rapido","levanta el docker de prueba",None,[],"s")
+ok(not visto and not juicios,"si consta algo hecho, ni se pregunta ni se repite")
+visto.clear(); juicios.clear(); a.insistiendo=False; a.acciones_turno=[("buscar_web",{"consulta":"x"},"5 resultados")]
+r,m=a._insistir_si_hace_falta("No he podido encontrarlo. ¿Cómo se escribe?","l","rapido","instálame el frobnicador",None,[],"s")
+ok(not visto and not juicios,"si la respuesta le pregunta algo al usuario, espera su respuesta: ni se consulta ni se insiste")
 visto.clear(); a.insistiendo=False; r,m=a._insistir_si_hace_falta("No he podido.","l","profundo","p",None,[],"s"); ok(not visto,"en modo profundo no repite")
 # revisor
 from lina.nucleo import asistente as A2

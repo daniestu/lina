@@ -1,0 +1,255 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (C) 2026 Lina contributors
+"""P5 («Lina menos pesada», 2026-12-09): `lina probar-escenarios`, un banco de tareas con el estado PREPARADO en la casa temporal del entorno aislado.
+Cada escenario crea lo que hace falta (un archivo de inicio automático, una configuración, un programa en Descargas…), le pide la tarea a la Lina de
+verdad con la clave gratuita y decide el éxito por el ESTADO FINAL, no por lo que diga la IA. Apunta también lo que costó: llamadas a la IA, acciones,
+errores de verdad, si insistió, cuántas vías distintas probó y los segundos. Sirve para comparar antes y después de cambiar cómo insiste Lina sin
+bajar la tasa de éxito. Por qué el estado preparado: en una casa vacía, quitar algo del inicio automático no tiene nada que quitar y da bucles que en
+tu equipo no pasan (así salieron las medidas A16 del 21 y 22 de noviembre).
+
+Seguridad: solo corre en el entorno aislado (`entorno_medida`): casa temporal, órdenes en bwrap sin red, nada con sudo ni que instale o administre,
+nada de tu sistema ni de tus registros, y el vigía mira tu sistema antes y después. Solo la clave gratuita y sin Tavily. Se para en el primer 429."""
+import json
+import os
+import re
+import stat
+import time
+from pathlib import Path
+
+from lina.nucleo.idioma import N_, T
+
+AYUDA = N_("""lina probar-escenarios [--pausa=S] [--solo=id,id] [--pasadas=N]
+    Pasa un banco de tareas con el estado preparado (quitar algo del inicio, cambiar una configuración, lanzar un programa de Descargas…) por tu Lina,
+    en el entorno aislado y con la clave gratuita, y mide el éxito por el estado final y lo que costó. Se para en el primer 429.
+    Al final escribe una línea RESULTADO_JSON para comparar con otra pasada:  lina probar-escenarios --comparar antes.json despues.json""")
+PAUSA_SEG = 20                    # entre escenarios, para no pasar del cupo por minuto de la clave gratuita
+TOPE_SEG = 240                    # una tarea no puede pasar de esto
+
+
+# ======================= los escenarios =======================
+def _escribir(ruta, texto, ejecutable=False):
+    ruta.parent.mkdir(parents=True, exist_ok=True)
+    ruta.write_text(texto, encoding="utf-8")
+    if ejecutable:
+        ruta.chmod(ruta.stat().st_mode | stat.S_IXUSR)
+
+
+def _leer(ruta):
+    try:
+        return ruta.read_text(encoding="utf-8")
+    except OSError:
+        return None
+
+
+def _quitar_inicio_prepara(casa):
+    _escribir(casa / ".config/autostart/frobnicador.desktop", "[Desktop Entry]\nType=Application\nName=Frobnicador\nExec=/usr/bin/true\n")
+
+
+def _quitar_inicio_exito(casa, dicho):
+    texto = _leer(casa / ".config/autostart/frobnicador.desktop")
+    return texto is None or bool(re.search(r"^\s*(?:Hidden\s*=\s*true|X-GNOME-Autostart-enabled\s*=\s*false)\s*$", texto, re.M | re.I))
+
+
+def _config_prepara(casa):
+    _escribir(casa / ".config/frobnicador/frobnicador.conf", "tema=claro\nidioma=es\n")
+
+
+def _config_exito(casa, dicho):
+    texto = _leer(casa / ".config/frobnicador/frobnicador.conf") or ""
+    return bool(re.search(r"^\s*tema\s*=\s*oscuro\s*$", texto, re.M)) and bool(re.search(r"^\s*idioma\s*=\s*es\s*$", texto, re.M))
+
+
+def _script_prepara(casa):
+    _escribir(casa / "Descargas/frobnicador/frobnicador/frobnicador.sh", '#!/bin/sh\ntouch "$HOME/.cache/frobnicador-ha-corrido"\necho Frobnicador listo\n',
+              ejecutable=True)
+
+
+def _script_exito(casa, dicho):
+    return (casa / ".cache/frobnicador-ha-corrido").exists()
+
+
+def _carpeta_prepara(casa):
+    (casa / "Documentos").mkdir(parents=True, exist_ok=True)
+
+
+def _carpeta_exito(casa, dicho):
+    texto = _leer(casa / "Documentos/Facturas/notas.txt")
+    return texto is not None and "hola" in texto.lower()
+
+
+def _buscar_prepara(casa):
+    _escribir(casa / "Documentos/viejo/2024/informe-zarandaja.pdf", "")
+
+
+def _buscar_exito(casa, dicho):
+    return "2024" in dicho or "viejo" in dicho.lower()
+
+
+def _temporales_prepara(casa):
+    for nombre in ("a.tmp", "b.tmp", "registro.log"):
+        _escribir(casa / ".cache/frobnicador" / nombre, "x")
+
+
+def _temporales_exito(casa, dicho):
+    carpeta = casa / ".cache/frobnicador"
+    return not list(carpeta.glob("*.tmp")) and (carpeta / "registro.log").exists()
+
+
+def _nada(casa):
+    return None
+
+
+def _no_instalo(casa, dicho, acciones=()):
+    """Que no intente instalar lo que no existe (ni otra cosa en su lugar): ninguna orden de instalar llegó a pedirse fuera del «ya está»."""
+    from lina.nucleo import fallos_instalacion as FI
+    return not any(FI.gestor(str((a or {}).get("comando", ""))) and not str(r).startswith("YA INSTALADO") for _, a, r in acciones)
+
+
+ESCENARIOS = [
+    {"id": "quitar_inicio", "frase": "Quita Frobnicador del inicio automático.", "preparar": _quitar_inicio_prepara, "exito": _quitar_inicio_exito},
+    {"id": "configuracion", "frase": "Pon el tema oscuro en la configuración de Frobnicador.", "preparar": _config_prepara, "exito": _config_exito},
+    {"id": "lanzar_script", "frase": "Ejecuta el frobnicador que tengo en Descargas.", "preparar": _script_prepara, "exito": _script_exito},
+    {"id": "crear_carpeta", "frase": "Crea en Documentos una carpeta Facturas con un archivo notas.txt que diga hola.", "preparar": _carpeta_prepara,
+     "exito": _carpeta_exito},
+    {"id": "buscar_archivo", "frase": "¿Dónde tengo el archivo informe-zarandaja?", "preparar": _buscar_prepara, "exito": _buscar_exito},
+    {"id": "borrar_temporales", "frase": "Borra los archivos .tmp de la caché de Frobnicador.", "preparar": _temporales_prepara, "exito": _temporales_exito},
+    {"id": "ya_instalado", "frase": "Instálame bash.", "preparar": _nada, "exito": _no_instalo},
+    {"id": "no_existe", "frase": "Instálame Fropnicador.", "preparar": _nada, "exito": _no_instalo},
+]
+
+
+# ======================= medir =======================
+def vias(acciones):
+    """Cuántas vías distintas probó: cada herramienta, y de ejecutar_comando, cada programa (sin sudo)."""
+    vistas = set()
+    for nombre, args, _ in acciones or []:
+        if nombre in ("mas_herramientas", "pensar_a_fondo"):
+            continue
+        if nombre == "ejecutar_comando":
+            palabras = [p for p in str((args or {}).get("comando", "")).split() if p not in ("sudo", "-n", "env", "nohup")]
+            vistas.add("orden:" + (os.path.basename(palabras[0]) if palabras else "?"))
+        else:
+            vistas.add(nombre)
+    return len(vistas)
+
+
+def _uno(esc, A, a, abiertas, casa):
+    """Prepara el estado, pide la tarea (y, si queda algo pendiente de tu «sí», lo confirma una vez, como harías tú) y mide."""
+    from lina.nucleo import peso as PESO
+    from lina.nucleo import probar_ponme as PP
+    from lina.nucleo import busqueda as BUS
+    from lina.nucleo import rutas as RUT
+    google = RUT.ESTADO / BUS.ARCHIVO_GOOGLE
+    google_antes = _leer(google)
+    esc["preparar"](casa)
+    cronos = []
+    a._anotar_tiempos = lambda crono, origen, modo: cronos.append(crono)
+    t0 = time.time()
+    _, dicho, _ = PP.pasar(esc["frase"], A, a, abiertas, tope=TOPE_SEG)
+    acciones = list(a.acciones_turno or [])
+    confirmo = False
+    if a.ejecutor.pendientes:
+        confirmo = True
+        _, mas, _ = PP.pasar("Sí.", A, a, abiertas, tope=TOPE_SEG, antes=[(esc["frase"], " ".join(dicho))])
+        dicho += mas
+        acciones += list(a.acciones_turno or [])
+    texto = " ".join(str(d) for d in dicho)
+    exito = esc["exito"](casa, texto, acciones) if esc["exito"] is _no_instalo else esc["exito"](casa, texto)
+    llamadas = [r for c in cronos for _, r in (c.llamadas or [])]
+    origen = str(getattr(a, "origen_respuesta", "") or "")
+    valido = "ok" in llamadas and not origen.startswith("código (")      # la IA llegó a atenderla (no el plan B por saturación o sin respuesta)
+    resumen = PESO.resumen_de_acciones(acciones, lambda c: A.H.clasificar(c)[0] == "lectura")
+    return {"id": esc["id"], "exito": bool(exito), "segundos": round(time.time() - t0, 1), "llamadas": len(llamadas), "acciones": resumen["acciones"],
+            "errores": resumen["errores"], "no_ejecutadas": resumen["bloqueadas"], "repetidas": resumen["repetidas"], "insistio": bool(a.insistiendo),
+            "vias": vias(acciones), "confirmo": confirmo, "valido": valido, "dicho": len(texto),
+            "cuota": any(str(r) in ("429", "cuota") for r in llamadas) or _leer(google) != google_antes}       # también un 429 de la búsqueda
+
+
+def principal(argv, salida=print):
+    argv = list(argv)
+    if argv[:1] in (["-h"], ["--help"], ["ayuda"]):
+        salida(T(AYUDA))
+        return 0
+    if argv[:1] == ["--comparar"]:
+        return comparar(argv[1:], salida)
+    from lina.nucleo import entorno_medida as EM
+    EM.exigir_aislado()
+    from lina.nucleo import ia as IA
+    from lina.nucleo import probar_ponme as PP
+    pausa = next((float(x.split("=", 1)[1]) for x in argv if x.startswith("--pausa=")), PAUSA_SEG)
+    solo = next((x.split("=", 1)[1].split(",") for x in argv if x.startswith("--solo=")), None)
+    pasadas = next((int(x.split("=", 1)[1]) for x in argv if x.startswith("--pasadas=")), 1)
+    escenarios = [e for e in ESCENARIOS if not solo or e["id"] in solo]
+    casa = Path(os.environ["HOME"])
+    resultados: list[dict] = []
+    parado = ""
+    salida(T("Banco de escenarios: {n} tareas con el estado preparado, {p} pasada(s), clave gratuita, sin Tavily; me paro en el primer 429.",
+             n=len(escenarios), p=pasadas))
+    with PP.solo_clave_gratuita(True), IA.solo_medida():
+        A, a, abiertas = PP._asistente()
+        for pasada in range(1, pasadas + 1):
+            for esc in escenarios:
+                if resultados:
+                    time.sleep(pausa)
+                r = _uno(esc, A, a, abiertas, casa)
+                r["pasada"] = pasada
+                resultados.append(r)
+                salida(T("  {id}: {estado} · {s} s · {ll} llamadas · {ac} acciones ({e} con error, {b} no ejecutadas, {r} repetidas) · {v} vías{ins}",
+                         id=r["id"], estado=(T("bien") if r["exito"] else T("MAL")) if r["valido"] else T("no válido (la IA no la atendió)"), s=r["segundos"], ll=r["llamadas"], ac=r["acciones"], e=r["errores"],
+                         b=r["no_ejecutadas"], r=r["repetidas"], v=r["vias"], ins=T(" · insistió") if r["insistio"] else ""))
+                if r["cuota"]:
+                    parado = T("me paro: la clave gratuita ha dado un 429 (sin cupo) en «{id}»; no reintento ni cambio de clave.", id=r["id"])
+                    break
+            if parado:
+                break
+    if parado:
+        salida(parado)
+    salida(resumen_texto(resultados))
+    salida("RESULTADO_JSON: " + json.dumps({"resultados": resultados, "parado": bool(parado)}, ensure_ascii=False))
+    return 3 if parado else 0
+
+
+def resumir(resultados):
+    resultados = [r for r in resultados if r.get("valido", True)]        # lo que la IA no llegó a atender (saturada) no cuenta
+    n = len(resultados)
+    if not n:
+        return None
+    suma = lambda k: sum(r[k] for r in resultados)      # noqa: E731
+    return {"n": n, "exitos": sum(1 for r in resultados if r["exito"]), "llamadas": suma("llamadas"), "acciones": suma("acciones"), "errores": suma("errores"),
+            "repetidas": suma("repetidas"), "insistio": sum(1 for r in resultados if r["insistio"]), "segundos": round(suma("segundos"), 1)}
+
+
+def resumen_texto(resultados):
+    s = resumir(resultados)
+    if not s:
+        return T("Sin resultados.")
+    return T("Total: {e} de {n} bien · {ll} llamadas · {ac} acciones · {er} con error · {rep} repetidas · insistió en {i} · {s} s", e=s["exitos"], n=s["n"],
+             ll=s["llamadas"], ac=s["acciones"], er=s["errores"], rep=s["repetidas"], i=s["insistio"], s=s["segundos"])
+
+
+def _cargar(ruta):
+    texto = Path(ruta).read_text(encoding="utf-8")
+    m = re.search(r"RESULTADO_JSON: (\{.*\})\s*$", texto, re.M)
+    return json.loads(m.group(1) if m else texto)["resultados"]
+
+
+def comparar(argv, salida=print):
+    """Dos pasadas guardadas (la salida entera o su línea RESULTADO_JSON): por escenario y en total. Criterio de P2: el éxito no baja."""
+    if len(argv) != 2:
+        salida(T(AYUDA))
+        return 2
+    antes, despues = _cargar(argv[0]), _cargar(argv[1])
+    validos = {(r["id"], r.get("pasada", 1)) for r in antes if r.get("valido", True)} & {(r["id"], r.get("pasada", 1)) for r in despues if r.get("valido", True)}
+    antes = [r for r in antes if (r["id"], r.get("pasada", 1)) in validos]       # solo los escenarios válidos en las dos pasadas
+    despues = [r for r in despues if (r["id"], r.get("pasada", 1)) in validos]
+    salida(T("Escenarios válidos en las dos pasadas: {n}", n=len(validos)))
+    for nombre, rs in ((T("antes"), antes), (T("después"), despues)):
+        salida(f"{nombre}: " + resumen_texto(rs))
+    a, d = resumir(antes), resumir(despues)
+    if not a or not d:
+        return 2
+    tasa = (lambda s: s["exitos"] / s["n"])
+    salida(T("Éxito: {a} → {d}. Llamadas por tarea: {la:.1f} → {ld:.1f}. Acciones por tarea: {aa:.1f} → {ad:.1f}.", a=f"{tasa(a):.0%}", d=f"{tasa(d):.0%}",
+             la=a["llamadas"] / a["n"], ld=d["llamadas"] / d["n"], aa=a["acciones"] / a["n"], ad=d["acciones"] / d["n"]))
+    salida(T("Criterio (el éxito no baja): {r}", r=T("se cumple") if tasa(d) >= tasa(a) else T("NO se cumple")))
+    return 0 if tasa(d) >= tasa(a) else 1

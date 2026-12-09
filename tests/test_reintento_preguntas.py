@@ -13,7 +13,7 @@ WEB = {"name": "buscar_web"}
 LEER = {"name": "leer_web"}
 HERRAMIENTAS = [WEB, LEER, {"name": "ejecutar_comando"}, {"name": "mas_herramientas"}, {"name": "pensar_a_fondo"}]
 LECTURA = ("ejecutar_comando", {"comando": "ls ~/Documentos"}, "código de salida: 0")
-CAMBIO = ("ejecutar_comando", {"comando": "kwriteconfig6 --key a b"}, "código de salida: 0")
+CAMBIO = ("ejecutar_comando", {"comando": "kwriteconfig6 --key a b"}, "código de salida: 1 (0 s)\n\nNo such key")
 
 
 @pytest.fixture
@@ -32,6 +32,7 @@ def lina(monkeypatch):
     a._avisar_voz = MagicMock()
     a._gemini = MagicMock(return_value="Respuesta del reintento.")
     a.revisar_respuesta = MagicMock()
+    a._juicio = lambda peticion, texto: "no_conseguido" if texto.startswith("No he podido") else "otra"    # P2: lo entiende la IA (aquí, simulada)
     monkeypatch.setattr(A.IAC, "modelos", lambda grupo: [grupo])
     monkeypatch.setattr(A, "verificar_cumplimiento", lambda *x, **k: False)
     a.A = A
@@ -90,10 +91,10 @@ def test_una_orden_insiste_como_siempre(lina):
     _insistir(lina, ORDEN)
     args, k = _llamada(lina)
     assert args[0] == "profundo" and k["herramientas"] == HERRAMIENTAS and lina.reintento_solo_web is False
-    assert "no pares" in args[2]
+    assert "Cambia de estrategia" in args[2] and "no pares" not in args[2]                      # P2: otra estrategia, no «no pares»
 
 
-def test_una_pregunta_con_la_que_se_cambio_algo_insiste_como_siempre(lina):
+def test_una_pregunta_con_la_que_se_intento_cambiar_algo_insiste_como_siempre(lina):
     lina.acciones_turno = [CAMBIO]
     _insistir(lina, "¿puedes cambiar el tema?")
     assert lina.reintento_solo_web is False and _llamada(lina)[1]["herramientas"] == HERRAMIENTAS
@@ -115,7 +116,7 @@ def test_si_la_ia_pidio_pensar_conserva_su_modelo_pero_no_las_herramientas(lina)
 def test_lee_esa_pagina_si_la_web_bloquea_insiste_como_siempre(lina):
     lina.obstaculo = "leer la página https://ejemplo.test/p: la web no deja leerla a un programa"
     _insistir(lina, "lee la pagina")
-    assert lina.reintento_solo_web is False and _llamada(lina)[0][0] == "profundo" and "mcp_servidores" in _llamada(lina)[0][2]
+    assert lina.reintento_solo_web is False and _llamada(lina)[0][0] == "profundo" and "NO repitas lo que ya ha fallado" in _llamada(lina)[0][2]
 
 
 def test_preguntar_por_una_pagina_que_bloquea_se_queda_en_la_web(lina):

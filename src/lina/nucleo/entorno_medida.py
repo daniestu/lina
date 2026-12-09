@@ -106,7 +106,7 @@ def es_medida(orden, argv):
     argv = list(argv)
     if argv[:1] in (["-h"], ["--help"], ["ayuda"]):
         return False
-    if orden in ("probar-ia", "probar-ponme", "probar-busqueda"):
+    if orden in ("probar-ia", "probar-ponme", "probar-busqueda", "probar-escenarios"):
         return argv[:1] != ["--comparar"]
     if orden == "probar-voz":
         return argv[:2] == ["oye", "ia"] and len(argv) > 2
@@ -122,8 +122,8 @@ def claves_de(orden, argv):
     if orden == "probar-busqueda":
         from lina.nucleo import probar_busqueda as PB
         return PB.NIVELES[next((x for x in argv if x in PB.NIVELES), "gratis")]
-    if orden == "probar-voz":
-        return ("gemini",)
+    if orden in ("probar-voz", "probar-escenarios"):
+        return ("gemini",)                           # probar-escenarios: solo la gratuita, siempre
     return ()
 
 
@@ -190,7 +190,7 @@ def _sumar_cuentas(casa_datos, real_datos, antes):
         tmp.replace(ruta)
 
 
-def preparar_casa(raiz, real_config, real_datos):
+def preparar_casa(raiz, real_config, real_datos, real_estado=None):
     """La casa temporal: carpetas, la sesión vacía, tu config.toml copiado, recetas vacías y los contadores de las medidas. → (casa, contadores)."""
     casa = Path(raiz) / "casa"
     for sub in (".config/lina", ".local/share/lina", ".local/state/lina", ".cache"):
@@ -201,6 +201,8 @@ def preparar_casa(raiz, real_config, real_datos):
     (Path(raiz) / "etc" / "group").write_text(f"root:x:0:\nmedida:x:{os.getgid()}:\n")
     if (Path(real_config) / "config.toml").is_file():
         shutil.copyfile(Path(real_config) / "config.toml", casa / ".config/lina/config.toml")
+    if real_estado and (Path(real_estado) / "busqueda_google.json").is_file():       # (P5) lo que ya sabe tu Lina: con qué claves no funciona la
+        shutil.copyfile(Path(real_estado) / "busqueda_google.json", casa / ".local/state/lina/busqueda_google.json")   # búsqueda de Google (no la reprueba: sin un 429 de más)
     contadores = {}
     for nombre, _ in CUENTAS:
         origen = Path(real_datos) / nombre
@@ -226,7 +228,7 @@ def relanzar(orden, argv, salida=print, ejecutar=subprocess.run, obtener=None, v
         return 2
     raiz = _raiz_temporal()
     try:
-        casa, contadores = preparar_casa(raiz, RUT.CONFIG, RUT.DATOS)
+        casa, contadores = preparar_casa(raiz, RUT.CONFIG, RUT.DATOS, RUT.ESTADO)
         argv, entradas = _entradas(orden, list(argv), Path(raiz))
         import lina
         env = {"HOME": str(casa), "XDG_CONFIG_HOME": f"{casa}/.config", "XDG_DATA_HOME": f"{casa}/.local/share", "XDG_STATE_HOME": f"{casa}/.local/state",
@@ -321,7 +323,11 @@ def preparar_hijo(poner=setattr):
     poner(CL, "obtener", lambda nombre, *a, **k: claves.get(nombre, ""))
     raiz, casa, real = os.environ[MARCA], os.environ["HOME"], casa_real()
     poner(H, "modo_aislar", lambda: "si")
-    poner(H.Ejecutor, "_jaula", lambda ej, comando, cmd, clase: AIS.Jaula(casa=casa, red=False, bus=False))      # siempre, también lo inocuo
+    def jaula(ej, comando, cmd, clase):               # siempre, también lo inocuo; sin red ni bus. Lo que la orden puede escribir, como en tu Lina
+        abierta = getattr(ej, "_abiertas", None)      # (A16: lo reversible e inocuo, solo donde escribe), pero dentro de la casa temporal
+        abiertas = [r for r in (abierta[1] if abierta and abierta[0] == comando else []) if _dentro_de(r, casa)]
+        return AIS.Jaula(casa=casa, red=False, bus=False, confirmada=clase == "confirmado", abiertas=abiertas)
+    poner(H.Ejecutor, "_jaula", jaula)
     orden_real = AIS.orden
 
     def orden(argv, jaula, existe=os.path.lexists):

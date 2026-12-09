@@ -57,6 +57,7 @@ def _asistente(pregunta, acciones, respuesta_a_fondo="Te abro DAZN en Brave."):
     a._cerrar_receta_interfaz = lambda bueno: None
     a._avisar_voz = lambda t: None
     a._acciones_comprobadas = lambda: False
+    a._juicio = lambda peticion, texto: "otra"                     # P2: lo entiende la IA (aquí, simulada)
     enviadas = []
     a._gemini = lambda modo, modelo, texto, *x, **k: (enviadas.append(texto), respuesta_a_fondo)[1]
     return A, a, enviadas
@@ -67,7 +68,7 @@ def test_si_pidio_ponerlo_y_solo_se_informo_se_reintenta_sin_revisor(monkeypatch
     monkeypatch.setattr(A, "verificar_cumplimiento", MagicMock(side_effect=AssertionError("no hace falta el revisor")))
     r, _ = a._insistir_si_hace_falta("Según Marca, se emite por DAZN a las 21:00.", "m", "rapido", "p", None, [], "s")
     assert r == "Te abro DAZN en Brave." and enviadas
-    assert "HICIERAS" in enviadas[0] and "rayador" in enviadas[0]       # y al insistir sabe que un nombre que no existe puede estar mal oído
+    assert "HICIERAS" in enviadas[0] and "la voz lo oyó mal" in enviadas[0]       # y al insistir sabe que un nombre que no existe puede estar mal oído
 
 
 def test_una_pregunta_con_solo_busqueda_no_se_reintenta(monkeypatch):

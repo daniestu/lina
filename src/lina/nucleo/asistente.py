@@ -204,6 +204,14 @@ TOPE_ATAJO_SEG = 60              # con fin por silencio: si el detector nunca co
 DESCRIPCION_BUSCAR_UNA_VEZ = "Buscar en internet, solo esta vez, lo que el usuario acaba de preguntar (la búsqueda en internet está apagada)"
 OFERTA_DE_BUSCAR_SEG = 300          # cuánto vale «se te acaba de avisar de que la búsqueda está apagada» para entender una insistencia
 SOLO_WEB = ("buscar_web", "leer_web", "usar_fuente")      # lo único que queda tras usar una fuente, o al insistir en una pregunta (S12)
+# P2: lo que se le dice a la IA cada vez que insiste (general: ni programas ni acciones concretas)
+PAUTAS_INSISTIR = (
+    "Para el siguiente intento: 1) NO repitas lo que ya ha fallado ni lo bloqueado, tampoco con otras opciones o comillas: es la misma vía. 2) Antes de actuar, "
+    "mira el estado real de lo que vas a tocar (si existe, si ya está instalado, si está activo, qué hay en esa carpeta). 3) Cambia de estrategia: usa una "
+    "herramienta o una fuente DISTINTA de las ya probadas (si solo has buscado en internet, mira el equipo: el gestor de paquetes y Flatpak tienen su propia "
+    "búsqueda; si una orden falló, lee su error y quita la causa). 4) Si un nombre que pidió no existe por ninguna vía, piensa primero si la voz lo oyó mal "
+    "(usa la conversación) y, si no está claro, pregúntaselo en una frase. 5) Lo que el sistema pida confirmar, pregúntaselo en una frase. 6) Si de verdad no "
+    "se puede, dilo en una frase con el motivo, sin contar todo lo probado. Responde con el resultado, no con promesas.")
 MAX_REPETICIONES = 2             # la misma herramienta, con los mismos datos y el mismo resultado: a la tercera no se ejecuta y se termina el turno
 MAX_HECHOS = 4                   # peticiones de las que se guarda lo que consta que pasó
 HECHOS_VALEN_SEG = 900           # pasado esto, ya no son «lo que acaba de pasar»
@@ -497,11 +505,11 @@ def escuchar_mandos(al_pulsar, mantener=None):
 
 
 from lina.nucleo.ia import (  # noqa: F401
-    BucleDeHerramienta, Cancelado, NecesitaReglasCompletas, REGLAS_COMPLETAS, da_por_hecho as IA_DA_POR_HECHO, motivo_llamada, recoger_llamadas, recoger_ultima_respuesta, empezar_cuenta_de_llamadas, llamadas_de_la_peticion, DECISIONES_CONFIRMACION, DECISIONES_CUMPLIMIENTO, DECISIONES_INTERRUPCION, ESQUEMA_CONFIRMACION,
+    BucleDeHerramienta, Cancelado, NecesitaReglasCompletas, REGLAS_COMPLETAS, juicio_de_respuesta as IA_JUICIO, motivo_llamada, recoger_llamadas, recoger_ultima_respuesta, empezar_cuenta_de_llamadas, llamadas_de_la_peticion, DECISIONES_CONFIRMACION, DECISIONES_CUMPLIMIENTO, DECISIONES_INTERRUPCION, ESQUEMA_CONFIRMACION,
     ESQUEMA_CUMPLIMIENTO, ESQUEMA_INTERRUPCION, HERRAMIENTA_BUSCAR, PROMPT_CONFIRMACION, PROMPT_CUMPLIMIENTO, PROMPT_INTERRUPCION,
-    PROMPT_RESUMEN_WEB, _INCAPAZ_DEBIL, _INCAPAZ_FUERTE, _PROMESA, _abortar, _comprobar_cancelacion, _dormir, _espera_de_cuota,
+    PROMPT_RESUMEN_WEB, _PROMESA, _abortar, _comprobar_cancelacion, _dormir, _espera_de_cuota,
     ver_imagen, _gasto_tarea, _id_pausa, _mini_consulta_ia, _mini_consulta_json, comprobar_tema, _pausa_modelo, _post_cancelable, _resumir_trozo, buscar_reserva, buscar_tavily, declaraciones_de_busqueda, hay_busqueda_tavily, hay_reserva, modo_busqueda, reserva_sin_clave,
-    clasificar_confirmacion_ia, clasificar_interrupcion_ia, pide_buscar_ia, fracaso_en_respuesta, modelo_local_cargado, nivel_razonamiento,
+    clasificar_confirmacion_ia, clasificar_interrupcion_ia, pide_buscar_ia, modelo_local_cargado, nivel_razonamiento,
     parece_promesa, preguntar_gemini, preguntar_ia, grupo_llamada, preguntar_local, puede_usar_local, resumen_error_gemini, verificar_cumplimiento,
     cabe_modelo_local, dominio_valido, empezar_peticion, en_medida, fallos_de_la_peticion, horas_hasta_renovar_cupo,
 )
@@ -1409,6 +1417,11 @@ class Asistente(TareaActual, MixinOrganizacion, MixinPantalla, MixinAjustes, Mix
             if not hay_busqueda_tavily():                         # sin búsqueda propia no hay nada que comprobar: lo intenta la IA, sin gastar la consulta
                 log("Contenido: sin búsqueda Tavily (ia.busqueda o sin clave); se lo dejo a la IA")
                 return None
+            with crono.medir("herramientas"):
+                para_ver = self._con_claves("mini", CONT.es_para_ver, pregunta)
+            if para_ver is not True:                              # P2: música, YouTube u otra cosa (lo entiende la IA, sin buscar nada): directo a la IA
+                log("Contenido: " + ("no es para ver en una plataforma" if para_ver is False else "no lo he podido entender") + "; se lo dejo a la IA")
+                return None
             preferencias = MEM.relevantes(pregunta) if aj.get("memoria", "usar") else []
             with crono.medir("herramientas"):
                 que = self._con_claves("mini", CONT.entender, pregunta, preferencias)
@@ -2056,6 +2069,7 @@ class Asistente(TareaActual, MixinOrganizacion, MixinPantalla, MixinAjustes, Mix
         _gasto_tarea["tokens"] = 0
         self.max_tiempo, self.max_tokens, self.max_busquedas = MAX_TIEMPO_TAREA, MAX_TOKENS_TAREA, MAX_BUSQUEDAS
         self.insistiendo = False
+        self._insistio_bien = False                    # P4: tras insistir, si salió bien por los hechos (lo que funcionó se puede aprender)
         self.pedir_profundo = ""                          # lo que la IA ha pedido pensar a fondo en esta petición (si lo ha pedido)
         self.obstaculo = ""                               # algo concreto que el usuario pidió y no se ha podido hacer (p. ej. una web que bloquea): se reintenta a fondo
         self.pedir_pantalla, self.pantalla_adjunta, self.captura_guardada = False, False, None
@@ -2847,20 +2861,24 @@ class Asistente(TareaActual, MixinOrganizacion, MixinPantalla, MixinAjustes, Mix
             return T("No lo he conseguido: {duda}.", duda=ej.duda_corta())
         return None                                                  # salió bien sin verificador: no hay nada en contra que decir (B1)
 
-    def _da_por_hecho(self, peticion, texto):
-        """B1: ¿la respuesta le dice al usuario que lo pedido está hecho? Lo entiende la IA (una consulta corta, solo cuando los hechos dicen que no
-        salió), no una lista de frases. Sin respuesta de la IA, se queda la respuesta tal cual: vio el error en el resultado de sus herramientas."""
+    def _juicio(self, peticion, texto):
+        """B1/P2: qué le dice la respuesta al usuario sobre lo pedido: «hecho», «no_conseguido», «otra» o None si la IA no contestó. Lo entiende la IA (una
+        consulta corta, solo cuando los hechos lo piden), no una lista de frases. Una sola consulta por respuesta."""
         visto = getattr(self, "_juicio_hecho", None)
-        if visto and visto[0] == (self._n_peticion, texto):                # una sola consulta por respuesta
+        if visto and visto[0] == (self._n_peticion, texto):
             return visto[1]
         try:
-            r = self._con_claves("mini", IA_DA_POR_HECHO, peticion, texto)
+            r = self._con_claves("mini", IA_JUICIO, peticion, texto)
         except Exception as e:
-            log(f"¿Da por hecho?: no he podido preguntarlo ({e!r})")
+            log(f"¿Qué dice la respuesta?: no he podido preguntarlo ({e!r})")
             r = None
-        afirma = bool(r) and r["decision"] == "afirma_hecho"
-        self._juicio_hecho = ((self._n_peticion, texto), afirma)
-        return afirma
+        decision = r["decision"] if r else None
+        self._juicio_hecho = ((self._n_peticion, texto), decision)
+        return decision
+
+    def _da_por_hecho(self, peticion, texto):
+        """B1: ¿la respuesta le dice al usuario que lo pedido está hecho? Sin respuesta de la IA, no: se queda su respuesta (vio el error en sus herramientas)."""
+        return self._juicio(peticion, texto) == "hecho"
 
     def _sonido_de_espera(self):
         """B1: mientras insiste, nada de palabras; si la espera pasa de AVISO_ESPERA_A_FONDO, un sonido corto y bajo, una vez, para saber que sigue."""
@@ -3043,9 +3061,12 @@ class Asistente(TareaActual, MixinOrganizacion, MixinPantalla, MixinAjustes, Mix
                     f"leído NADA del equipo con ellas, así que no puedes afirmar cómo está; la respuesta fue: «{str(respuesta)[:200]}»")
             log("La respuesta afirma algo sin haber hecho ni leído nada (solo se cargaron herramientas): reintento a fondo")
         elif (not obst and not pide and not self.ejecutor.duda and modo != "profundo" and not self.ejecutor.pendientes
-                and fracaso_en_respuesta(respuesta, bool(self.acciones_turno))):
-            obst = f"lo que pidió el usuario («{str(getattr(self, 'pregunta_pura', '') or pregunta)[:150]}») no se ha cumplido; la respuesta fue: «{str(respuesta)[:200]}»"
-            log("La respuesta dice que no se ha podido hacer lo pedido: reintento a fondo")
+                and "?" not in str(respuesta)
+                and sin_efecto(self.acciones_turno, lambda c: H.clasificar(c)[0] == "lectura")[0]
+                and self._juicio(str(self.pregunta_pura or pregunta), str(respuesta)) == "no_conseguido"):
+            # P2: no consta nada hecho y la respuesta dice que no lo ha conseguido (lo entiende la IA, no una lista de frases): otra estrategia, a fondo
+            obst = f"lo que pidió el usuario («{str(getattr(self, 'pregunta_pura', '') or pregunta)[:150]}») no se ha conseguido; la respuesta fue: «{str(respuesta)[:200]}»"
+            log("La respuesta dice que no lo ha conseguido (lo entiende la IA): reintento a fondo con otra estrategia")
         elif (not obst and not pide and not self.ejecutor.duda and modo != "profundo" and not self.ejecutor.pendientes and "?" not in str(respuesta)
               and pide_accion(str(self.pregunta_pura or pregunta))
               and solo_se_informo(self.acciones_turno, lambda c: H.clasificar(c)[0] == "lectura")):
@@ -3126,28 +3147,13 @@ class Asistente(TareaActual, MixinOrganizacion, MixinPantalla, MixinAjustes, Mix
             espera = threading.Timer(AVISO_ESPERA_A_FONDO, self._sonido_de_espera)
             espera.daemon = True
             espera.start()
-        hechas = []
-        for nombre, args, resultado in self.acciones_turno[-6:]:
-            if nombre == "pensar_a_fondo":                # su resultado dice «contesta con una frase corta»: el modelo a fondo lo OBEDECÍA (y no respondía)
-                continue
-            que = str(args.get("motivo") or args.get("comando") or args.get("consulta") or nombre)[:70]
-            hechas.append(f"- {nombre}: {que} → " + " | ".join(str(resultado).splitlines())[:300])
+        hechas = self._intentos_de_la_peticion()
         if solo_web and obst:
             nota = ("\n[SISTEMA: es una pregunta y no se ha podido contestar: " + obst + ". Lo que ya se hizo:\n" + ("\n".join(hechas) if hechas else "(nada)")
                     + "\nSolo puedes usar buscar_web y leer_web, si las tienes: no mires el equipo. Si con eso no lo consigues, di en una frase qué no has podido averiguar.]")
         elif obst:
-            nota = ("\n[SISTEMA: el usuario pidió algo concreto y NO se ha cumplido: " + obst + ". Lo que ya se hizo:\n" + ("\n".join(hechas) if hechas else "(nada)")
-                    + "\nDecir que no puedes, pedirle al usuario que lo haga él, o contestar con otra cosa NO es cumplir lo pedido. Tienes ordenador, internet, instalación de "
-                    "programas y la posibilidad de conectar servidores MCP (herramientas nuevas). Razona así y no pares hasta lograrlo o agotar las vías: "
-                    "1) qué es exactamente lo que se pidió y por qué no salió; 2) averigua cómo se hace: buscar_web y documentación oficial, mas_herramientas (incluido mcp: "
-                    "si ya hay un servidor que sirva, úsalo; si no, busca uno de un editor reconocido que funcione con lo que ya hay instalado y añádelo con mcp_servidores), "
-                    "o el programa o paquete que haga falta; 3) si falla porque le falta algo, NO te rindas: lee el error, instala lo que falte con las herramientas del sistema "
-                    "o elige otra vía que no lo necesite, y vuelve a probar; 4) comprueba que lo conseguido es EXACTAMENTE lo pedido y hazlo; 5) solo si de verdad nada "
-                    "funciona, cuenta qué probaste y por qué falló. OJO, antes de explorar: si un nombre que pidió no existe en el equipo (ningún programa, archivo "
-                    "o cosa se llama así), lo primero es pensar que la voz lo oyó mal: busca la palabra conocida que suene parecido usando la conversación (por "
-                    "ejemplo, «en el rayador» justo después de hablar de un partido es «en el navegador») y sigue con ella; si no está claro, pregúntaselo en una "
-                    "frase en vez de buscar paquetes con ese nombre. Lo que el sistema te pida confirmar, pregúntaselo al usuario en una frase. Responde con el resultado, "
-                    "no con promesas.]")
+            nota = ("\n[SISTEMA: lo que pidió el usuario NO está conseguido: " + obst + ". Lo intentado en esta petición:\n" + ("\n".join(hechas) if hechas else "(nada)")
+                    + "\n" + PAUTAS_INSISTIR + "]")
         elif pide:
             nota = ("\n[SISTEMA: tú mismo has pedido pensar esta petición a fondo (" + pide + "). Lo que ya se hizo hasta ahora:\n"
                     + ("\n".join(hechas) if hechas else "(nada)") + "\nAhora piénsalo con calma: averigua qué quiere de verdad el usuario, "
@@ -3156,13 +3162,8 @@ class Asistente(TareaActual, MixinOrganizacion, MixinPantalla, MixinAjustes, Mix
                     "y pide que la repita. RESPONDE YA con el resultado concreto (opciones, pasos, motivos): el usuario está esperando la respuesta "
                     "de verdad, no una frase diciendo que lo vas a pensar.]")
         else:
-            nota = ("\n[SISTEMA: el intento rápido NO consiguió comprobar el resultado (" + self.ejecutor.duda + "). Lo que ya se hizo en "
-                    "esta petición:\n" + "\n".join(hechas) + "\nNo te rindas: tu trabajo es conseguirlo de verdad. Averigua lo que haga "
-                    "falta (buscar_ajuste_kde para claves de KDE, buscar_web con palabras en inglés, leer archivos, probar y comprobar), "
-                    "corrige lo que quedó mal y no des nada por hecho hasta que una verificación lo confirme. Si tras intentarlo de verdad "
-                    "no es posible, explica exactamente qué probaste y por qué no se pudo. ANTES de seguir buscando, pregúntate si has ENTENDIDO la "
-                    "petición: si la frase del usuario parece mal transcrita o no sabes qué quiere, NO sigas: di en una frase que no le has "
-                    "entendido y pídele que lo repita.]")
+            nota = ("\n[SISTEMA: el último intento sobre lo pedido NO ha salido (" + self.ejecutor.duda + "). Lo intentado en esta petición:\n"
+                    + ("\n".join(hechas) if hechas else "(nada)") + "\n" + PAUTAS_INSISTIR + " No des nada por hecho hasta que una comprobación lo confirme.]")
         try:
             grupo = "rapido" if rapido else "profundo"
             for m in IAC.modelos(grupo):
@@ -3178,11 +3179,18 @@ class Asistente(TareaActual, MixinOrganizacion, MixinPantalla, MixinAjustes, Mix
                     continue
                 if r:
                     r = self._asegurar_pagina_de_contenido(r, pregunta, imagen, herramientas, sistema)   # lo que se abre al insistir también se comprueba
-                    if self.ejecutor.recetas_diferidas and not pide:      # tras el reintento, lo apuntado solo vale si ahora sí se cumplió lo pedido
-                        bueno = (not self.ejecutor.duda and not self.ejecutor.pendientes and not fracaso_en_respuesta(r, True)
-                                 and not verificar_cumplimiento(self.clave, str(self.pregunta_pura or pregunta), self.acciones_turno, r,
-                                                                bool(imagen is not None or self.pantalla_adjunta)))
+                    # P4: tras insistir, ¿salió bien por los hechos? (no queda duda ni nada pendiente y consta algo hecho). Entonces lo que funcionó se
+                    # puede aprender como receta (los intentos fallidos no forman parte de ella); lo apuntado por la interfaz, además, con el revisor
+                    bueno = (not self.ejecutor.duda and not self.ejecutor.pendientes
+                             and not sin_efecto(self.acciones_turno, lambda c: H.clasificar(c)[0] == "lectura")[0])
+                    if bueno and self.ejecutor.recetas_diferidas and not pide:
+                        bueno = not verificar_cumplimiento(self.clave, str(self.pregunta_pura or pregunta), self.acciones_turno, r,
+                                                           bool(imagen is not None or self.pantalla_adjunta))
+                    self._insistio_bien = bueno
+                    if self.ejecutor.recetas_diferidas and not pide:
                         self._cerrar_receta_interfaz(bueno)
+                    elif bueno:
+                        self.turno_aceptado = True            # P4: la receta de pasos se puede apuntar con lo que funcionó
                     return r, f"{m} ({'insistió' if rapido else 'a fondo' if pide else 'insistió a fondo'})"
         finally:
             if espera:
@@ -3190,6 +3198,27 @@ class Asistente(TareaActual, MixinOrganizacion, MixinPantalla, MixinAjustes, Mix
         if pide and not rapido:                           # NUNCA se entrega la frase de «lo voy a pensar» como si fuera la respuesta
             return self._respuesta_directa(pregunta, imagen, herramientas, sistema)
         return respuesta, modelo                       # el segundo intento tampoco respondió: se queda la respuesta rápida
+
+    def _intentos_de_la_peticion(self, maximo=12):
+        """P2: lo intentado en esta petición, para la nota de insistir: cada acción con su resultado en corto (bien, falló con su motivo, bloqueado, no
+        ejecutado). Así la IA ve qué vías ya no sirven en vez de repetirlas."""
+        lineas = []
+        for nombre, args, resultado in self.acciones_turno or []:
+            if nombre in HERRAMIENTAS_META:
+                continue
+            args = args or {}
+            que = " ".join(str(args.get("comando") or args.get("consulta") or args.get("nombre") or args.get("motivo") or nombre).split())[:100]
+            r = str(resultado)
+            primera = r.splitlines()[0] if r else ""
+            rc = EJ._codigo_de_salida(r)
+            if rc not in (0, None):
+                estado = f"falló (código {rc}): " + " | ".join(l for l in r.splitlines()[1:] if l.strip())[:160]
+            elif rc == 0:
+                estado = "bien"
+            else:
+                estado = " | ".join(l for l in r.splitlines() if l.strip())[:180]
+            lineas.append(f"- {nombre}: {que} → {estado or primera[:120]}")
+        return lineas[-maximo:]
 
     def _nota_pagina_de_contenido(self, url, por_que, pregunta):
         """Lo que se le dice a la IA cuando pidió PONER algo y lo que abrió no es la página para verlo (ver turnos.pagina_que_no_es)."""

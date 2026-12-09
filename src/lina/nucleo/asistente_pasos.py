@@ -182,7 +182,8 @@ class MixinPasos(_Base):
         if REC is None or not self._recetas_de_pasos_activas() or ej.receta_turno or ej.duda or ej.contaminado:
             return
         por_hechos = self._cumplida_por_hechos()                 # S9g: dada por cumplida por los hechos del cambio, no por si Gemini contestó
-        if not por_hechos and (not self.turno_aceptado or ej.pendientes or self.insistiendo):
+        insistio_mal = self.insistiendo and not getattr(self, "_insistio_bien", False)       # P4: tras insistir, si salió bien por los hechos, sí
+        if not por_hechos and (not self.turno_aceptado or ej.pendientes or insistio_mal):
             return
         frase, previa = self._frase_para_receta(), False
         if not frase:                                            # S9h: parece reaccionar a lo anterior («No quiero que…», «ahora…»)
