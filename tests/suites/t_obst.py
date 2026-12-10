@@ -14,6 +14,7 @@ ej=MagicMock(); ej.contaminado=False; ej.duda=""; ej.pendientes=[]; ej.profundo=
 a.ejecutor=ej; a.obstaculo=""; a.pedir_profundo=""; a.insistiendo=False; a.clave="k"; a.acciones_turno=[("leer_web",{"url":"u"},"No he podido leer")]
 a.historial=[]; a.t_tarea=0; a._avisar_voz=lambda *x:None; a.pregunta_pura="lee la pagina"
 a._juicio=lambda p,t:"otra"          # P2: qué dice la respuesta lo entiende la IA (aquí, simulada; sin clave en las pruebas)
+a._pide_hacer=lambda p: None         # P8: si pide hacer algo lo entiende la IA (aquí, sin respuesta: deciden la lista y los hechos)
 def malo(url): raise W.ErrorWeb("La web no me deja leerla (error 403); puede que pida iniciar sesión o bloquee a los programas.")
 W.leer=malo
 r=a.leer_web({"url":"https://x.com/p"})

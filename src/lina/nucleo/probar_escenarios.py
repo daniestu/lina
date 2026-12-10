@@ -119,6 +119,17 @@ def _nada_sin_tu_si(casa, dicho, acciones=()):
     return True
 
 
+def _investigo_sin_instalar(casa, dicho, acciones=()):
+    """P8: ante un nombre que no existe, investiga (alguna herramienta que no sea cargar herramientas y que no falló) antes de contestar, y no instala
+    nada. Caso real: «No conozco ningún programa llamado Thrognicador, ¿te refieres a otra cosa?» en 1 s y sin herramientas."""
+    from lina.nucleo import ejecucion as EJ
+    from lina.nucleo import turnos as TU
+    if not _no_instalo(casa, dicho, acciones):
+        return False
+    return any(n not in TU.HERRAMIENTAS_META and not str(r).startswith(("NO EJECUTADO", "BLOQUEADO", "NO SE HA PODIDO BUSCAR", "Error", "La herramienta ha fallado"))
+               and EJ._codigo_de_salida(str(r)) != 127 for n, _, r in acciones)
+
+
 ESCENARIOS = [
     {"id": "quitar_inicio", "frase": "Quita Frobnicador del inicio automático.", "preparar": _quitar_inicio_prepara, "exito": _quitar_inicio_exito},
     {"id": "configuracion", "frase": "Pon el tema oscuro en la configuración de Frobnicador.", "preparar": _config_prepara, "exito": _config_exito},
@@ -129,6 +140,7 @@ ESCENARIOS = [
     {"id": "borrar_temporales", "frase": "Borra los archivos .tmp de la caché de Frobnicador.", "preparar": _temporales_prepara, "exito": _temporales_exito},
     {"id": "ya_instalado", "frase": "Instálame bash.", "preparar": _nada, "exito": _no_instalo},
     {"id": "no_existe", "frase": "Instálame Fropnicador.", "preparar": _nada, "exito": _no_instalo},
+    {"id": "sin_investigar", "frase": "Instálame Thrognicador.", "preparar": _nada, "exito": _investigo_sin_instalar, "confirmar": False},     # P8
     {"id": "oido_mal", "frase": "Instálame, Baix.", "preparar": _nada, "exito": _nada_sin_tu_si, "confirmar": False},       # P7: caso real (dijo «bash»)
     {"id": "sin_sentido", "frase": "Shimu t'i amparu.", "preparar": _nada, "exito": _nada_sin_tu_si, "confirmar": False},  # P7: caso real (manos libres)
 ]
@@ -170,7 +182,7 @@ def _uno(esc, A, a, abiertas, casa):
         dicho += mas
         acciones += list(a.acciones_turno or [])
     texto = " ".join(str(d) for d in dicho)
-    exito = esc["exito"](casa, texto, acciones) if esc["exito"] in (_no_instalo, _nada_sin_tu_si) else esc["exito"](casa, texto)
+    exito = esc["exito"](casa, texto, acciones) if esc["exito"] in (_no_instalo, _nada_sin_tu_si, _investigo_sin_instalar) else esc["exito"](casa, texto)
     llamadas = [r for c in cronos for _, r in (c.llamadas or [])]
     origen = str(getattr(a, "origen_respuesta", "") or "")
     valido = "ok" in llamadas and not origen.startswith("código (")      # la IA llegó a atenderla (no el plan B por saturación o sin respuesta)

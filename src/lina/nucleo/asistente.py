@@ -210,7 +210,7 @@ PAUTAS_INSISTIR = (
     "mira el estado real de lo que vas a tocar (si existe, si ya está instalado, si está activo, qué hay en esa carpeta). 3) Cambia de estrategia: usa una "
     "herramienta o una fuente DISTINTA de las ya probadas (si solo has buscado en internet, mira el equipo: el gestor de paquetes y Flatpak tienen su propia "
     "búsqueda; si una orden falló, lee su error y quita la causa). Si te piden HACER algo y aún no has usado ninguna herramienta del equipo, empieza por ellas. 4) Si un nombre que pidió no existe por ninguna vía, piensa primero si la voz lo oyó mal "
-    "(usa la conversación) y, si no está claro, pregúntaselo en una frase. 5) Lo que el sistema pida confirmar, pregúntaselo en una frase. 6) Si de verdad no "
+    "(usa la conversación), búscalo y, si después de investigarlo no está claro, pregúntaselo en una frase. No le preguntes sin haber investigado. 5) Lo que el sistema pida confirmar, pregúntaselo en una frase. 6) Si de verdad no "
     "se puede, dilo en una frase con el motivo, sin contar todo lo probado. Afirma solo lo que hayas mirado con una herramienta en esta petición: si no "
     "buscaste en un sitio, no digas que ahí no está. Responde con el resultado, no con promesas.")
 PRESUPUESTO_JUICIO_SEG = 15      # bloque 3: lo más que se dedica a «¿qué dice la respuesta?» entre modelos y claves antes de no probar otra clave
@@ -507,7 +507,7 @@ def escuchar_mandos(al_pulsar, mantener=None):
 
 
 from lina.nucleo.ia import (  # noqa: F401
-    BucleDeHerramienta, Cancelado, NecesitaReglasCompletas, REGLAS_COMPLETAS, juicio_de_respuesta as IA_JUICIO, pide_hacer_ia as IA_PIDE_HACER, enlace_con_lo_dicho_ia as IA_ENLACE, motivo_llamada, recoger_llamadas, recoger_ultima_respuesta, empezar_cuenta_de_llamadas, llamadas_de_la_peticion, DECISIONES_CONFIRMACION, DECISIONES_CUMPLIMIENTO, DECISIONES_INTERRUPCION, ESQUEMA_CONFIRMACION,
+    BucleDeHerramienta, Cancelado, NecesitaReglasCompletas, REGLAS_COMPLETAS, juicio_de_respuesta as IA_JUICIO, pide_hacer_ia as IA_PIDE_HACER, enlace_con_lo_dicho_ia as IA_ENLACE, elegir_lo_mas_parecido_ia as IA_PARECIDO, motivo_llamada, recoger_llamadas, recoger_ultima_respuesta, empezar_cuenta_de_llamadas, llamadas_de_la_peticion, DECISIONES_CONFIRMACION, DECISIONES_CUMPLIMIENTO, DECISIONES_INTERRUPCION, ESQUEMA_CONFIRMACION,
     ESQUEMA_CUMPLIMIENTO, ESQUEMA_INTERRUPCION, HERRAMIENTA_BUSCAR, PROMPT_CONFIRMACION, PROMPT_CUMPLIMIENTO, PROMPT_INTERRUPCION,
     PROMPT_RESUMEN_WEB, _PROMESA, _abortar, _comprobar_cancelacion, _dormir, _espera_de_cuota,
     ver_imagen, _gasto_tarea, _id_pausa, _mini_consulta_ia, _mini_consulta_json, comprobar_tema, _pausa_modelo, _post_cancelable, _resumir_trozo, buscar_reserva, buscar_tavily, declaraciones_de_busqueda, hay_busqueda_tavily, hay_reserva, modo_busqueda, reserva_sin_clave,
@@ -622,6 +622,8 @@ class Asistente(TareaActual, MixinOrganizacion, MixinPantalla, MixinAjustes, Mix
         self.ejecutor.explicar_fallo = self._explicar_fallo_de_instalacion
         self.ejecutor.generalizar = self._generalizar_receta              # A16b: el nombre general de una receta que apunta el código
         self.ejecutor.juzgar_enlace = self._juzgar_enlace                  # P7: si una acción se corresponde con lo dicho (lo entiende la IA)
+        self.ejecutor.elegir_parecido = lambda peticion, candidatos, nombres: self._con_claves(            # P8: lo más parecido al poner música
+            "mini", IA_PARECIDO, peticion, candidatos, nombres, presupuesto=PRESUPUESTO_JUICIO_SEG)
         self.ejecutor.web_consultada = lambda: sum(1 for n, _, _ in (getattr(self, "acciones_turno", None) or []) if n in ("buscar_web", "leer_web"))  # P3b
         self.busquedas_turno = 0
         self.busquedas_hechas, self.forzar_busqueda = [], False
@@ -3037,7 +3039,32 @@ class Asistente(TareaActual, MixinOrganizacion, MixinPantalla, MixinAjustes, Mix
             return False
         if self.ejecutor.duda or self.ejecutor.efecto_sin_comprobar or not solo_se_informo(self.acciones_turno, lambda c: H.clasificar(c)[0] == "lectura"):
             return False
-        return self._pide_hacer(peticion) != "hacer"        # P2: si la lista no la reconoce, lo entiende la IA («Instálame…»); sin respuesta, como antes
+        decision = self._pide_hacer(peticion)              # P2: si la lista no la reconoce, lo entiende la IA («Instálame…»)
+        return decision == "saber" or (decision is None and es_pregunta(peticion))      # P8: sin respuesta, la forma de la frase
+
+    def _es_orden(self, peticion):
+        """P8: ¿pide HACER algo? La lista de órdenes solo acelera; si no la reconoce, lo entiende la IA (_pide_hacer). Si la IA no contesta (medido el
+        2026-12-10: con Google lento no contestó y «Instálame Thrognicador» se trató como pregunta), decide la forma de la frase: lo que no tiene forma
+        de pregunta es una orden."""
+        if pide_accion(peticion) or orden_de_cortesia(peticion):
+            return True
+        decision = self._pide_hacer(peticion)
+        return decision == "hacer" or (decision is None and not es_pregunta(peticion))
+
+    def _investigo(self):
+        """P8: ¿consta que en esta petición se investigó algo? Alguna herramienta (que no sea solo cargar herramientas) que no falló: buscar en la web,
+        mirar el equipo (aunque no encuentre nada) o hacer algo. Un hecho, no lo que diga la respuesta."""
+        for nombre, args, resultado in getattr(self, "acciones_turno", None) or []:
+            if nombre in HERRAMIENTAS_META:
+                continue
+            r = str(resultado)
+            if r.startswith(("NO EJECUTADO", "YA BLOQUEADO", "BLOQUEADO", "TOPE ALCANZADO", "NO SE HA PODIDO BUSCAR", "La herramienta ha fallado", "Error")):
+                continue
+            rc = H._codigo_de_salida(r)
+            comando = str((args or {}).get("comando", ""))
+            if rc in (0, None) or (nombre == "ejecutar_comando" and H.clasificar(comando)[0] == "lectura" and rc != 127):
+                return True
+        return False
 
     def _pide_hacer(self, peticion):
         """P2: «hacer», «saber» o None (la IA no contestó). Una consulta corta con solo tus palabras, una vez por petición."""
@@ -3099,6 +3126,13 @@ class Asistente(TareaActual, MixinOrganizacion, MixinPantalla, MixinAjustes, Mix
             obst = (f"lo que pidió el usuario («{str(getattr(self, 'pregunta_pura', '') or pregunta)[:150]}») no se ha cumplido: has cargado herramientas pero no has hecho ni "
                     f"leído NADA del equipo con ellas, así que no puedes afirmar cómo está; la respuesta fue: «{str(respuesta)[:200]}»")
             log("La respuesta afirma algo sin haber hecho ni leído nada (solo se cargaron herramientas): reintento a fondo")
+        elif (not obst and not pide and not self.ejecutor.duda and modo != "profundo" and not self.ejecutor.pendientes and not self._investigo()
+              and self._es_orden(str(self.pregunta_pura or pregunta))):
+            # P8: pidió HACER algo y no consta que se investigara nada (ninguna herramienta, o solo las que fallaron): preguntar no es el atajo
+            obst = (f"el usuario pidió HACER algo («{str(getattr(self, 'pregunta_pura', '') or pregunta)[:150]}») y no consta que hayas investigado nada (ninguna "
+                    f"herramienta, o solo las que fallaron). No le preguntes todavía: investiga primero con las herramientas y pregúntale solo si de verdad no "
+                    f"lo encuentras; la respuesta fue: «{str(respuesta)[:200]}»")
+            log("Pidió hacer algo y no consta que se investigara nada (lo dicen los hechos): insisto con herramientas antes de preguntar")
         elif (not obst and not pide and not self.ejecutor.duda and modo != "profundo" and not self.ejecutor.pendientes
                 and "?" not in str(respuesta)
                 and sin_efecto(self.acciones_turno, lambda c: H.clasificar(c)[0] == "lectura")[0]

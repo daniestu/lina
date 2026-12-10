@@ -48,7 +48,8 @@ def test_si_ninguno_se_parece_no_suena_nada_y_dice_lo_mas_parecido(poner):
     r, sonados, salida = poner("fallaboy", [{"titulo": "Fall Out Boy - Centuries", "canal": "Fall Out Boy", "url": "https://www.youtube.com/watch?v=x"}])
     assert r == 3 and sonados == []
     assert salida == ["No encuentro «fallaboy» en YouTube. No suena nada. Lo más parecido es «Fall Out Boy - Centuries» (Fall Out Boy); "
-                      "pregúntale si es eso o cómo se llama."]
+                      "pregúntale si es eso o cómo se llama.",
+                      "[candidato] Fall Out Boy - Centuries · Fall Out Boy · https://www.youtube.com/watch?v=x"]     # P8: para elegir lo mal oído
 
 
 def test_si_no_se_puede_mirar_se_pone_como_siempre(poner):

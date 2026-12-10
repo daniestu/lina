@@ -128,6 +128,8 @@ def poner(consulta, ruta=None, salida=print, arranque_seg=ESPERA_ARRANQUE_SEG, r
                 salida(T("No encuentro «{consulta}» en YouTube. No suena nada.", consulta=consulta)
                        + (" " + T("Lo más parecido es «{titulo}» ({canal}); pregúntale si es eso o cómo se llama.", titulo=parecido["titulo"],
                                   canal=parecido["canal"] or "?") if parecido else ""))
+                for c in candidatos[:3]:                           # P8: los candidatos, para que se pueda elegir uno mal oído (lo decide la IA)
+                    salida(f"[candidato] {c['titulo'][:120]} · {c['canal'][:60] or '?'} · {c['url']}")
                 return 3
             objetivo = elegido["url"]
 

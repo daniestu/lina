@@ -28,6 +28,7 @@ AYUDA = N_("""Lina {version}: asistente de voz para el escritorio Linux.
   lina fuentes [añadir "TEMA" WEB|quitar ID|todas]   las webs que eliges para cada tema (de momento solo se guardan)
   lina recetas [probar F|borrar ID]   lo que Lina ha aprendido a hacer y repite sin llamar a la IA; «probar» dice qué haría con una frase
   lina musica ORDEN          controla la música que pone Lina con mpv: poner "Queen" · pausar · reanudar · siguiente · anterior · detener
+  lina vocabulario [añadir|quitar NOMBRE]   los nombres que Whisper oye torcidos (los tuyos, y los de lo que ha sonado bien)
   lina probar-voz [--completo|mas|grande|silencio|oye]  graba unas frases tuyas y mide qué Whisper te entiende mejor (motor, modelo, CPU o tarjeta gráfica); «mas» mide ayudas sin VRAM y Ollama, «grande» lo hace con ~95 frases tuyas, «silencio» si el fin de frase por silencio del atajo cortaría alguna, «oye» cuántas veces no se entera de «Oye Lina» con música o ruido (con voces de Piper, nunca la tuya); no cambia nada
   lina probar-escenarios                tareas con el estado preparado (en el entorno aislado, clave gratuita): éxito por el estado final y lo que cuesta
   lina probar-ponme [N]                 pasa una tanda de «ponme el partido / el capítulo…» por tu Lina sin abrir nada y mide si acierta, cuánto tarda y cuántas páginas abre
@@ -117,6 +118,9 @@ def main(argv=None):
     if orden == "directas":
         from lina.nucleo import ajustes, directas
         return directas.principal(resto, activo=bool(ajustes.actuales(log=lambda m: None).get("directas", "activo")))
+    if orden == "vocabulario":
+        from lina.nucleo import vocabulario
+        return vocabulario.principal(resto)
     if orden == "musica":
         from lina.nucleo import reproductor
         return reproductor.principal(resto)

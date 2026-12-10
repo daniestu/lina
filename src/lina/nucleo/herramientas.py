@@ -1490,19 +1490,27 @@ def se_parece_a_lo_dicho(nombre, frase):
 def lo_que_instala_o_borra(comando):
     """P7: los nombres de lo que una orden instala, desinstala o borra (a la papelera o del todo), según la clasificación de cambios que ya existe
     (_intenciones_de_cambio), sin listas de verbos ni de programas."""
-    nombres: list = []
+    return [n for _, n in lo_que_instala_o_borra_con_tipo(comando)]
+
+
+def lo_que_instala_o_borra_con_tipo(comando):
+    """P8: lo mismo, con si se INSTALA («instalar») o se QUITA o BORRA («quitar»): lo que se instala lo puede enlazar con lo dicho la IA (una petición
+    descrita, sin nombre); lo que se quita o se borra, solo si lo dijiste."""
+    pares: list = []
     for it in _intenciones_de_cambio(comando):
-        if it[0] in ("paquetes_instalar", "paquetes_quitar", "flatpak_instalar", "papelera"):
-            nombres += [str(n) for n in it[1]]
+        if it[0] in ("paquetes_instalar", "flatpak_instalar"):
+            pares += [("instalar", str(n)) for n in it[1]]
+        elif it[0] in ("paquetes_quitar", "papelera"):
+            pares += [("quitar", str(n)) for n in it[1]]
         elif it[0] == "sin_deshacer" and len(it) > 2:
-            nombres += [str(n) for n in it[2]]
+            pares += [("quitar", str(n)) for n in it[2]]
     for seg in _segmentos(comando):                   # desinstalar con el gestor (pacman -R, apt remove…), como en desinstala_sin_nombrar
         t = _quitar_prefijos(_tokens(seg) or [])
         if t:
             operacion, quitados = PL.interpretar(os.path.basename(t[0]), t[1:])
             if operacion == "quitar":
-                nombres += [str(n) for n in quitados]
-    return list(dict.fromkeys(_nombre_de(n) for n in nombres if _nombre_de(n)))
+                pares += [("quitar", str(n)) for n in quitados]
+    return list(dict.fromkeys((tipo, _nombre_de(n)) for tipo, n in pares if _nombre_de(n)))
 
 
 def _nombre_de(objeto):
@@ -1794,6 +1802,10 @@ class Ejecutor:
         finally:
             self.confirmar_por_lo_dicho = None        # solo valía para esta orden (aunque no llegara a clasificarse)
         texto = str(resultado)
+        elegido = self._musica_lo_mas_parecido(comando, args, texto)
+        if elegido is not None:
+            return elegido
+        self._musica_sonada(comando, texto)
         self._musica_sin_coincidencia_de(comando, texto)
         if texto.startswith("BLOQUEADO") and comando:
             self.bloqueadas_peticion[comando] = texto[:400]
@@ -1828,9 +1840,12 @@ class Ejecutor:
         clase = clasificar(comando)[0]
         if clase not in ("autonomo", "instalar"):
             return None
-        objetos = lo_que_instala_o_borra(comando)
+        objetos = lo_que_instala_o_borra_con_tipo(comando)
         if objetos:
-            ajenos = [o for o in objetos if not se_parece_a_lo_dicho(o, frase)]
+            ajenos = [o for t, o in objetos if not se_parece_a_lo_dicho(o, frase)]
+            if ajenos and all(t == "instalar" for t, o in objetos if o in ajenos) and self._decision_de_enlace(comando, args, frase) == "corresponde":
+                log(f"«{', '.join(ajenos[:4])}» corresponde a lo que pediste (lo entiende la IA): se instala sin preguntar")
+                return None                           # P8: «un programa para ver qué ocupa el disco» → baobab, sin «sí»; «Baix» → baobab, con «sí»
             if ajenos:
                 que = ", ".join(ajenos[:4])
                 log(f"«{que}» no se parece a lo que dijiste («{frase[:80]}»): pide tu «sí»")
@@ -1840,14 +1855,7 @@ class Ejecutor:
         objetivo = objetivo_de_orden(comando)
         if any(se_parece_a_lo_dicho(n, frase) for n in (*objetivo[0], *objetivo[1])):
             return None
-        if comando not in self.enlaces:
-            accion = f"{comando}  (motivo: {str((args or {}).get('motivo', ''))[:120]})"
-            try:
-                self.enlaces[comando] = self.juzgar_enlace(frase, accion) if self.juzgar_enlace else None
-            except Exception as e:
-                log(f"¿Corresponde con lo dicho?: no he podido preguntarlo ({e!r})")
-                self.enlaces[comando] = None
-        decision = self.enlaces[comando]
+        decision = self._decision_de_enlace(comando, args, frase)
         if decision == "corresponde":
             return None
         if decision is None:                          # sin respuesta: se hace como siempre, pero no se aprende de algo que no se ha podido enlazar
@@ -1861,6 +1869,76 @@ class Ejecutor:
                     "has entendido y que lo repita.")
         return (f"NO EJECUTADO: esto no es lo que pidió el usuario («{frase[:120]}»). No lo cambies por otra cosa: si no está claro qué quiere, "
                 "pregúntaselo en una frase.")
+
+    elegir_parecido: Any = None                   # P8: (petición, [(título, canal)], [nombres]) → ('c1'|'n1'…, nombre) o None (lo pone el asistente)
+
+    @staticmethod
+    def _consulta_de_musica(comando):
+        m = re.match(r"^lina\s+musica\s+poner\s+(.+)$", comando)
+        if not m:
+            return None
+        try:
+            return " ".join(shlex.split(m.group(1)))
+        except ValueError:
+            return m.group(1).strip("'\" ")
+
+    def _musica_sonada(self, comando, texto):
+        """P8: lo que sonó de verdad (código 0) pasa al vocabulario de lo que ha sonado bien (vocabulario.apuntar_sonado decide si se puede)."""
+        consulta = self._consulta_de_musica(comando)
+        if consulta and _codigo_de_salida(texto) == 0:
+            from lina.nucleo import vocabulario as VOC
+            VOC.apuntar_sonado(consulta)
+
+    def _musica_lo_mas_parecido(self, comando, args, texto):
+        """P8 (2026-12-10): si lo pedido no tuvo coincidencia por las letras (código 3), los candidatos que P3 rechazó no se tiran: una consulta corta a la
+        IA, con lo que dijiste, esos candidatos y tu vocabulario, decide si alguno es lo mismo mal oído (caso real: «Fallaboy» → Swan Fyahbwoy, rechazado
+        con parecido 0). Si lo es, suena y la IA tiene que decir «He entendido …». Una vez por petición. None = sigue como estaba."""
+        consulta = self._consulta_de_musica(comando)
+        if not consulta or _codigo_de_salida(texto) != 3 or self.elegir_parecido is None or getattr(self, "_parecido_consultado", None) == self.tarea:
+            return None
+        self._parecido_consultado = self.tarea
+        from lina.nucleo import vocabulario as VOC
+        candidatos = []
+        for linea in texto.splitlines():
+            m = re.match(r"^\[candidato\] (.*) · (.*) · (https://\S+)$", linea.strip())
+            if m:
+                candidatos.append((m.group(1), "" if m.group(2) == "?" else m.group(2), m.group(3)))
+        nombres = [n for n in VOC.nombres() if n.lower() != consulta.lower()]
+        try:
+            elegido = self.elegir_parecido(str(self.pregunta_pura or consulta), [(t, c) for t, c, _ in candidatos], nombres)
+        except Exception as e:
+            log(f"Música: no he podido preguntar qué es lo más parecido ({e!r})")
+            return None
+        if not elegido:
+            log("Música: nada de lo encontrado ni de tu vocabulario es lo que pediste (lo entiende la IA)")
+            return None
+        clave, nombre = elegido
+        indice = int(clave[1:]) - 1
+        if clave.startswith("c") and 0 <= indice < len(candidatos):
+            orden, nombre = "lina musica poner " + shlex.quote(candidatos[indice][2]), nombre or candidatos[indice][0]
+        elif clave.startswith("n") and 0 <= indice < len(nombres):
+            orden, nombre = "lina musica poner " + shlex.quote(nombres[indice]), nombre or nombres[indice]
+        else:
+            return None
+        log(f"Música: «{consulta}» no estaba tal cual; lo más parecido es «{nombre}» (lo entiende la IA): lo pongo")
+        anotar(f"[musica-parecido] «{consulta}» → «{nombre}»")
+        r = str(self.herramienta(dict(args or {}, comando=orden)))
+        if _codigo_de_salida(r) == 0:
+            from lina.nucleo import vocabulario as VOC
+            VOC.apuntar_sonado(nombre)
+            return r + (f"\n[«{consulta}» no estaba tal cual; ha sonado lo más parecido, «{nombre}». Dilo en tu respuesta: «He entendido {nombre}».]")
+        return None
+
+    def _decision_de_enlace(self, comando, args, frase):
+        """P7/P8: lo que dice la IA de si la orden corresponde a lo dicho (una consulta por orden y petición), o None si no contestó."""
+        if comando not in self.enlaces:
+            accion = f"{comando}  (motivo: {str((args or {}).get('motivo', ''))[:120]})"
+            try:
+                self.enlaces[comando] = self.juzgar_enlace(frase, accion) if self.juzgar_enlace else None
+            except Exception as e:
+                log(f"¿Corresponde con lo dicho?: no he podido preguntarlo ({e!r})")
+                self.enlaces[comando] = None
+        return self.enlaces[comando]
 
     def _musica_sin_coincidencia_de(self, comando, texto):
         """P3b: lo que se buscó en YouTube y no tuvo coincidencia (código 3) cuenta como ya buscado tal cual, también si lo pidió así la IA: entonces lo

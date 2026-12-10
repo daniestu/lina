@@ -19,9 +19,10 @@ QUE = {
     "tiempos": (N_("las mediciones de tiempo de las peticiones (solo números)"), lambda: [RUT.ESTADO / "tiempos.jsonl", RUT.ESTADO / "escuchas.jsonl",
                                                                                           RUT.ESTADO / "llamadas_ia.jsonl", RUT.ESTADO / "comprobaciones_fuente.jsonl", RUT.ESTADO / "huella.clave",
                                                                                           RUT.DATOS / "tavily.json"]),
+    "musica": (N_("los nombres de la música que ha sonado bien (lina vocabulario)"), lambda: [RUT.ESTADO / "musica_sonada.json"]),
     "registro": (N_("el registro del sistema de tu usuario (journalctl --user): incluye lo que dijiste y contesté"), lambda: []),
 }
-TODO = ("diario", "acciones", "memoria", "fuentes", "recetas", "tiempos", "registro")
+TODO = ("diario", "acciones", "memoria", "fuentes", "recetas", "tiempos", "musica", "registro")
 
 
 def _tamano(ruta):

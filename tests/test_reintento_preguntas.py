@@ -228,7 +228,7 @@ def test_si_solo_se_busco_o_leyo_no_se_llama_al_revisor(lina, monkeypatch):
 def test_con_acciones_en_el_equipo_el_revisor_sigue(lina, monkeypatch):
     revisor = MagicMock(return_value=True)
     monkeypatch.setattr(lina.A, "verificar_cumplimiento", revisor)
-    lina.acciones_turno = [CAMBIO]
+    lina.acciones_turno = [("ejecutar_comando", {"comando": "kwriteconfig6 --key a b"}, "código de salida: 0 (0 s)")]       # hecho y sin comprobar
     _insistir(lina, "activa la luz nocturna", "Listo, activada.")
     assert revisor.called and lina._gemini.called
 
@@ -297,21 +297,28 @@ def test_una_orden_que_la_lista_no_reconoce_la_entiende_la_ia_e_insiste_con_el_e
     lina.pide = "hacer"
     _insistir(lina, FROPNICADOR, "No he podido encontrar ningún programa llamado Fropnicador.")
     args, k = _llamada(lina)
-    assert lina.consultas_pide == [FROPNICADOR] and lina.reintento_solo_web is False and k["herramientas"] == HERRAMIENTAS
+    assert set(lina.consultas_pide) == {FROPNICADOR} and lina.reintento_solo_web is False and k["herramientas"] == HERRAMIENTAS    # (la de verdad: una)
     assert "el gestor de paquetes y Flatpak tienen su propia búsqueda" in args[2] and "si no buscaste en un sitio, no digas que ahí no está" in args[2]
 
 
-@pytest.mark.parametrize("decision", ["saber", None])
-def test_si_la_ia_dice_que_es_saber_o_no_contesta_solo_la_web_como_antes(lina, decision):
-    lina.pide = decision
+def test_si_la_ia_dice_que_es_saber_solo_la_web(lina):
+    lina.pide = "saber"
     _insistir(lina, FROPNICADOR, "No he podido encontrar ningún programa llamado Fropnicador.")
     assert lina.reintento_solo_web is True
+
+
+@pytest.mark.parametrize("peticion, solo_web", [(FROPNICADOR, False), ("¿Dónde se descarga Fropnicador?", True)])
+def test_si_la_ia_no_contesta_decide_la_forma_de_la_frase(lina, peticion, solo_web):
+    """P8 (2026-12-10, medido): con Google lento la consulta no contestó y «Instálame Thrognicador» se trató como pregunta (solo la web)."""
+    lina.pide = None
+    _insistir(lina, peticion, "No he podido encontrar ningún programa llamado Fropnicador.")
+    assert lina.reintento_solo_web is solo_web
 
 
 def test_la_lista_solo_acelera_y_los_hechos_deciden_antes_que_la_ia(lina):
     _insistir(lina, ORDEN)                                   # la lista la reconoce: sin consulta
     assert lina.consultas_pide == []
-    lina.acciones_turno = [CAMBIO]                           # ya se cambió algo: hecho, sin consulta
+    lina.acciones_turno = [("ejecutar_comando", {"comando": "kwriteconfig6 --key a b"}, "código de salida: 0 (0 s)")]   # ya se cambió algo: hecho
     _insistir(lina, FROPNICADOR, "No he podido instalarlo.")
     assert lina.consultas_pide == [] and lina.reintento_solo_web is False
 
@@ -338,3 +345,38 @@ def test_la_consulta_de_si_pide_hacer_solo_ve_tus_palabras_y_va_una_vez_por_peti
     a._n_peticion = 8
     a._pide_hacer(FROPNICADOR)
     assert len(llamadas) == 2
+
+
+# ---------------------------------------------------------------- P8 (2026-12-10): preguntar no es el atajo para no investigar
+THROG = "Instálame Thrognicador"
+
+
+def test_una_orden_que_pregunta_sin_haber_investigado_insiste_con_herramientas(lina):
+    """Caso real: «No conozco ningún programa llamado Thrognicador, ¿te refieres a otra cosa?» en 1 s y sin ninguna herramienta."""
+    lina.pide = "hacer"
+    _insistir(lina, THROG, "No conozco ningún programa llamado Thrognicador, ¿te refieres a otra cosa?")
+    args, k = _llamada(lina)
+    assert k["herramientas"] == HERRAMIENTAS and "no consta que hayas investigado nada" in args[2] and "No le preguntes todavía" in args[2]
+
+
+@pytest.mark.parametrize("acciones", [[], [("mas_herramientas", {"grupo": "sistema"}, "Cargado")],
+                                      [("ejecutar_comando", {"comando": "sudo pacman -S thrognicador"}, "código de salida: 1 (0 s)\n\nerror: target not found")],
+                                      [("buscar_web", {"consulta": "thrognicador"}, "NO SE HA PODIDO BUSCAR: sin clave de Tavily…")]])   # medido el 2026-12-10
+def test_sin_nada_investigado_o_solo_lo_que_fallo_tambien(lina, acciones):
+    lina.pide, lina.acciones_turno = "hacer", acciones
+    _insistir(lina, THROG, "No lo encuentro, ¿cómo se escribe?")
+    assert lina._gemini.called
+
+
+@pytest.mark.parametrize("acciones", [[("ejecutar_comando", {"comando": "pacman -Ss thrognicador"}, "código de salida: 1 (0 s)\n\n(sin salida)")],
+                                      [("buscar_web", {"consulta": "thrognicador"}, "RESULTADOS DE BÚSQUEDA (…)")]])
+def test_si_ya_investigo_puede_preguntar(lina, acciones):
+    lina.pide, lina.acciones_turno = "hacer", acciones
+    r, _ = _insistir(lina, THROG, "No existe en los repositorios ni en la web, ¿cómo se escribe?")
+    assert not lina._gemini.called and r.endswith("¿cómo se escribe?")
+
+
+def test_una_pregunta_de_saber_que_pregunta_no_insiste(lina):
+    lina.pide = "saber"
+    r, _ = _insistir(lina, "¿qué tal estás?", "Bien, ¿y tú?")
+    assert not lina._gemini.called
