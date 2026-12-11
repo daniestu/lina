@@ -31,7 +31,7 @@ from lina.nucleo import tiempos as TIE
 from lina.nucleo.constantes import (ESPERA_CUOTA_CON_OTRA_CLAVE, ESPERA_CUOTA_MAX, ESPERA_REINTENTO, INSTRUCCION_LOCAL, instrucciones, MAX_ESPERAS_CUOTA, MAX_PASOS,
                                     MODELO_LOCAL, OLLAMA, PAUSA_MODELO_SEG, PAUSA_RED_SEG, PAUSA_SERVIDOR_SEG, PAUSA_VISION_SEG, TIMEOUT_REVISOR, TIMEOUT_VISION, TIMEOUT_TEMA, INTENTOS_TEMA, REINTENTOS_SERVIDOR,
                                     TIMEOUT_CONFIRMACION, ESTIMACION_VRAM_LOCAL)
-from lina.nucleo.opcionales import PRES
+from lina.nucleo.opcionales import GL, PRES
 from lina.nucleo.registro import log
 from lina.nucleo.turnos import HERRAMIENTAS_META
 
@@ -170,6 +170,15 @@ def clase_de_fallo(r):
     if r.tipo == "servidor" or (r.tipo == "red" and re.search(r"timed? ?out|timeout", str(r.resumen), re.I)):
         return "saturado"
     return r.tipo
+
+
+def _observar_gratuita(clave, r=None):
+    """P11: lo que deja una llamada con la clave gratuita para el modo «la gratuita va lenta» (gratuita_lenta): respondió (r=None) o se dio por fallida
+    por tiempo agotado o saturación. Lo demás (un 429, un 400, sin conexión) no cuenta."""
+    if r is None:
+        GL.observar(PRES.nombre_de(clave), "ok")
+    elif clase_de_fallo(r) == "saturado":
+        GL.observar(PRES.nombre_de(clave), "lento", "tiempo agotado" if r.tipo == "red" else str(r.estado or r.tipo))
 
 
 def _apuntar_fallo(modelo, clave, clase):
@@ -679,8 +688,10 @@ def _pedir_corto(proveedor, clave, modelo, sistema, mensajes, etiqueta, *, inten
             r = _turno_medido(proveedor, clave, modelo, sistema, mensajes, timeout=timeout, **ajustes)
         if not isinstance(r, PROV.ErrorIA):
             _fallos_red.pop(_id_pausa(modelo, clave), None)
+            _observar_gratuita(clave)
             return r
         if r.tipo == "red":
+            _observar_gratuita(clave, r)
             log(f"{modelo}: sin conexión o demasiado lento al {etiqueta} ({r.resumen})")
             if pausar_en_red:
                 _pausar_por_red(modelo, clave)
@@ -696,6 +707,7 @@ def _pedir_corto(proveedor, clave, modelo, sistema, mensajes, etiqueta, *, inten
             continue
         log(f"{modelo}: {r.resumen} (al {etiqueta})")
         _pausar_por_fallo(modelo, clave, r)
+        _observar_gratuita(clave, r)
         return None
     return None
 
@@ -977,7 +989,7 @@ PROMPT_PARECIDO = (
 
 def elegir_lo_mas_parecido_ia(clave, peticion, candidatos, nombres):
     """P8 (2026-12-10): de lo que P3 rechazó por las letras (y de tu vocabulario), ¿hay algo que sea lo mismo mal oído? `candidatos` [(título, canal)],
-    `nombres` [str]. ('c1'…, nombre), ('n1'…, nombre) o None si ninguno o no contestó. Ve tus palabras, títulos y nombres; nada más."""
+    `nombres` [str]. ('c1'…, nombre), ('n1'…, nombre), ('ninguno', '') o None si no contestó. Ve tus palabras, títulos y nombres; nada más."""
     claves = [f"c{i + 1}" for i in range(len(candidatos))] + [f"n{i + 1}" for i in range(len(nombres))]
     if not claves:
         return None
@@ -992,8 +1004,10 @@ def elegir_lo_mas_parecido_ia(clave, peticion, candidatos, nombres):
             raise ValueError("decisión desconocida")
     hecho = _mini_consulta_json(clave, PROMPT_PARECIDO, esquema, contenido, "lo más parecido a lo que dijo", validar,
                                 timeout=tope_segun_lo_que_tarda(TIMEOUT_REVISOR, TIMEOUT_JUICIO_MAX), pausar_en_red=False)
-    if not hecho or hecho[0]["decision"] == "ninguno":
+    if not hecho:
         return None
+    if hecho[0]["decision"] == "ninguno":         # P11: «ninguno» es una respuesta, no un «no contestó» (caso real: la misma consulta, otra vez con la de pago)
+        return ("ninguno", "")
     return hecho[0]["decision"], " ".join(str(hecho[0].get("nombre") or "").split())[:80]
 
 
@@ -1144,6 +1158,7 @@ def preguntar_ia(proveedor, clave, modelo, pregunta, imagen, historial=(), herra
                 log(f"{modelo}: sin conexión o demasiado lento ({r.resumen})")
                 _pausar_por_red(modelo, clave)
                 _apuntar_fallo(modelo, clave, clase_de_fallo(r))
+                _observar_gratuita(clave, r)
                 return None
             if r.tipo == "vacia":
                 log(f"{modelo}: {r.resumen}")
@@ -1184,8 +1199,10 @@ def preguntar_ia(proveedor, clave, modelo, pregunta, imagen, historial=(), herra
             log(f"{modelo}: {r.resumen}")
             _pausar_por_fallo(modelo, clave, r)
             _apuntar_fallo(modelo, clave, clase_de_fallo(r))
+            _observar_gratuita(clave, r)
             return None
         reintentos = 0
+        _observar_gratuita(clave)
         _fallos_red.pop(_id_pausa(modelo, clave), None)
         uso = r.uso
         PRES.registrar(clave, modelo, uso, r.modelo_real)

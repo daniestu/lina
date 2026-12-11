@@ -130,10 +130,13 @@ def clave_de_pago_con_saldo():
 
 
 def claves_para(modo):
-    """Las claves en el orden en que se prueban. «profundo» y «fuente»: primero la de pago; lo demás («rapido», «mini»): primero la gratuita.
-    La de pago solo entra si hay saldo de tope este mes."""
+    """Las claves en el orden en que se prueban. «profundo» y «fuente»: primero la de pago; lo demás («rapido», «mini»): primero la gratuita, salvo
+    mientras la gratuita va lenta o saturada (P11, gratuita_lenta). La de pago solo entra si hay saldo de tope este mes."""
     pago = _claves["pago"] if pago_disponible() else ""
     orden = [pago, _claves["gratis"]] if modo in ("profundo", "fuente") else [_claves["gratis"], pago]
+    if pago and modo not in ("profundo", "fuente"):
+        from lina.nucleo.opcionales import GL                # P11: con la gratuita lenta o saturada, la de pago delante unos minutos
+        orden = GL.ordenar(modo, _claves["gratis"], pago) or orden
     return [c for c in dict.fromkeys(orden) if c]
 
 

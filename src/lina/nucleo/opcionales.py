@@ -30,3 +30,13 @@ except ImportError:                   # actualización a medias: sin presupuesto
         TOPE_MEDIDAS_EUR = 3.0
     PRES = _SinPresupuesto()  # type: ignore[assignment]
     print("Aviso: falta presupuesto.py; arranco sin la clave de pago", flush=True)
+
+
+try:
+    from lina.nucleo import gratuita_lenta as GL
+except ImportError:                   # P11: sin el módulo, el orden de las claves es el de siempre
+    class _SinGratuitaLenta:
+        def observar(self, *a, **k): pass
+        def ordenar(self, *a, **k): return None
+        def activo(self): return False
+    GL = _SinGratuitaLenta()  # type: ignore[assignment]

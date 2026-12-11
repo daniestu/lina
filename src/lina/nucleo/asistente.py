@@ -2956,6 +2956,11 @@ class Asistente(TareaActual, MixinOrganizacion, MixinPantalla, MixinAjustes, Mix
             return PRES.claves_para(modo)
         return [self.clave] if self.clave else []
 
+    def _clave_primera(self, modo="mini"):
+        """La primera clave del orden de `modo` (P11: la de pago, mientras la gratuita va lenta), para lo que se pregunta con una sola clave."""
+        claves = PRES.claves_para(modo) if PRES.hay_clave_de_pago() else []     # sin releer la configuración (eso lo hace _claves al llamar)
+        return claves[0] if claves else self.clave
+
     def _gemini(self, modo_claves, modelo, *args, **kwargs):
         """preguntar_ia con el proveedor activo y, si hay dos claves, las dos: si una no responde, se prueba con la otra (y lo que ya se hizo no se repite)."""
         claves = self._claves(modo_claves)
@@ -2964,7 +2969,9 @@ class Asistente(TareaActual, MixinOrganizacion, MixinPantalla, MixinAjustes, Mix
             self.paso_guion = 0
             hay_otra = i + 1 < len(claves)
             # Si hay otra clave a la que recurrir, no se espera 20 s a la primera: lo normal es 1-3 s, y si no responde en 8 se prueba con la otra
-            extra = {"timeout": TIMEOUT_PRIMERA_CLAVE} if hay_otra and modo_claves == "rapido" and "timeout" not in kwargs else {}
+            # (solo si la primera es la gratuita: con ella lenta o saturada, P11 pone delante la de pago y a esa se le da su tiempo de siempre)
+            extra = ({"timeout": TIMEOUT_PRIMERA_CLAVE} if hay_otra and modo_claves == "rapido" and "timeout" not in kwargs and PRES.nombre_de(clave) == "gratis"
+                     else {})
             extra["hay_otra_clave"] = hay_otra                    # A8b: ante un 429 de la gratuita, no se espera si se puede pasar a la de pago
             with grupo_llamada(modo_claves):                       # V5a: el modo de verdad de esta llamada (a fondo o rápido)
                 r = preguntar_ia(proveedor, clave, modelo, *args, **kwargs, **extra)  # type: ignore[misc]  # reenvía *args y **kwargs tal cual: mypy no sabe que no se pisan
@@ -3192,7 +3199,7 @@ class Asistente(TareaActual, MixinOrganizacion, MixinPantalla, MixinAjustes, Mix
             log(f"La respuesta da cifras que no salen en lo buscado ({', '.join(cifras[:5])}): reintento con el modelo rápido")
             rapido = True
         elif (not obst and not pide and not self.ejecutor.duda and modo != "profundo" and not self.ejecutor.pendientes and self.acciones_turno and self.clave
-              and not self._acciones_comprobadas() and not self._solo_busco_o_leyo() and verificar_cumplimiento(self.clave, str(self.pregunta_pura or pregunta), self.acciones_turno, respuesta,
+              and not self._acciones_comprobadas() and not self._solo_busco_o_leyo() and verificar_cumplimiento(self._clave_primera(), str(self.pregunta_pura or pregunta), self.acciones_turno, respuesta,
                                                      bool(imagen is not None or self.pantalla_adjunta))):
             obst = (f"lo que pidió el usuario («{str(getattr(self, 'pregunta_pura', '') or pregunta)[:150]}») no se ha cumplido tal cual o la respuesta no se apoya "
                     f"en lo que se hizo de verdad; la respuesta fue: «{str(respuesta)[:200]}»")
@@ -3287,7 +3294,7 @@ class Asistente(TareaActual, MixinOrganizacion, MixinPantalla, MixinAjustes, Mix
                     bueno = (not self.ejecutor.duda and not self.ejecutor.pendientes
                              and not sin_efecto(self.acciones_turno, lambda c: H.clasificar(c)[0] == "lectura")[0])
                     if bueno and self.ejecutor.recetas_diferidas and not pide:
-                        bueno = not verificar_cumplimiento(self.clave, str(self.pregunta_pura or pregunta), self.acciones_turno, r,
+                        bueno = not verificar_cumplimiento(self._clave_primera(), str(self.pregunta_pura or pregunta), self.acciones_turno, r,
                                                            bool(imagen is not None or self.pantalla_adjunta))
                     self._insistio_bien = bueno
                     if self.ejecutor.recetas_diferidas and not pide:

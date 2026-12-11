@@ -1633,6 +1633,34 @@ def mismo_objetivo(a, b):
     return not a[1] or not b[1] or bool(a[1] & b[1])
 
 
+ESPERA_EN_MARCHA_SEG = 180     # P11: lo más que una orden espera a que acabe una tarea en segundo plano sobre lo mismo
+_en_marcha: dict = {}           # P11: las tareas que Lina dejó en segundo plano y siguen vivas: id → (proceso, orden, desde)
+_cerrojo_en_marcha = threading.Lock()
+
+
+def sobre_lo_que_sigue_en_marcha(nueva, en_marcha):
+    """P11: ¿la orden `nueva` actúa sobre lo mismo que `en_marcha`? Por hechos de las dos órdenes, sin listas de programas: las dos instalan o quitan con
+    el gestor de paquetes (la base de paquetes es una: un gestor a la vez); el mismo programa sobre lo mismo (`mismo_objetivo`); o la nueva nombra lo
+    que la otra instala o quita (también su nombre sin el final que añade el paquete: «warp-terminal» de «warp-terminal-bin»)."""
+    if FI.gestor(nueva) and FI.gestor(en_marcha):
+        return True
+    a, b = objetivo_de_orden(nueva), objetivo_de_orden(en_marcha)
+    if mismo_objetivo(a, b):
+        return True
+    cosas = {n.lower() for _, n in lo_que_instala_o_borra_con_tipo(en_marcha)}
+    nombres = {n.lower() for n in a[0] | a[1]}
+    return any(n == c or (len(n) >= 4 and (c.startswith(n + "-") or c.startswith(n + "."))) for n in nombres for c in cosas)
+
+
+def tareas_en_marcha():
+    """[(orden, segundos que lleva)] de lo que sigue en segundo plano (y lo que ya acabó, fuera)."""
+    ahora = time.time()
+    with _cerrojo_en_marcha:
+        for k in [k for k, (proc, _, _) in _en_marcha.items() if proc.poll() is not None]:
+            _en_marcha.pop(k, None)
+        return [(orden, ahora - desde) for proc, orden, desde in _en_marcha.values()]
+
+
 def modo_aislar():
     """ia.aislar: no (de fábrica), auto o si (S9)."""
     return AJ.actuales(log=lambda m: None).get("ia", "aislar")
@@ -1776,6 +1804,40 @@ class Ejecutor:
 
     # --- Lo que llama la IA ---
     def herramienta(self, args):
+        """P11: si sigue en marcha en segundo plano una tarea sobre lo mismo, se espera a que acabe (hasta ESPERA_EN_MARCHA_SEG) antes de lanzar la orden
+        o comprobar su resultado; si no acaba a tiempo, la orden no se lanza. Luego, lo de siempre (_herramienta_vista)."""
+        comando = " ".join(str((args or {}).get("comando", "")).split())
+        espera = self._esperar_lo_que_sigue_en_marcha(comando) if comando else None
+        if espera and espera.startswith("NO EJECUTADO"):
+            return espera
+        resultado = self._herramienta_vista(args)
+        return f"{espera}\n{resultado}" if espera else resultado
+
+    def _esperar_lo_que_sigue_en_marcha(self, comando):
+        """P11: None si nada de lo que sigue en segundo plano es sobre lo mismo; si lo es, espera a que acabe y devuelve la nota de lo esperado, o
+        «NO EJECUTADO …» si no acaba en ESPERA_EN_MARCHA_SEG. Lo deciden hechos: el proceso sigue vivo y las dos órdenes tocan lo mismo."""
+        with _cerrojo_en_marcha:
+            vivas = [(proc, orden, desde) for proc, orden, desde in _en_marcha.values() if proc.poll() is None]
+        mismas = [(proc, orden, desde) for proc, orden, desde in vivas if sobre_lo_que_sigue_en_marcha(comando, orden)]
+        if not mismas:
+            return None
+        proc, orden, desde = mismas[0]
+        log(f"Espero a que termine lo que sigue en segundo plano sobre lo mismo («{orden[:80]}») antes de «{comando[:80]}»")
+        anotar(f"[espera-en-marcha] {comando}  # {orden}")
+        limite = time.monotonic() + ESPERA_EN_MARCHA_SEG
+        while any(p.poll() is None for p, _, _ in mismas):
+            if time.monotonic() >= limite:
+                lleva = int(time.time() - desde)
+                log(f"Sigue en marcha tras {ESPERA_EN_MARCHA_SEG} s de espera: no lanzo «{comando[:80]}»")
+                return (f"NO EJECUTADO: sigue en marcha en segundo plano «{orden[:200]}» (lleva {lleva} s), que es sobre lo mismo. No lances otra orden sobre "
+                        "eso ni compruebes su resultado hasta que acabe: el asistente avisará al terminar y retomará la petición.")
+            from lina.nucleo import ia as IA
+            IA._comprobar_cancelacion()
+            time.sleep(0.5)
+        rc = proc.poll()
+        return f"[Antes se ha esperado a que acabara lo que seguía en segundo plano sobre lo mismo («{orden[:160]}»), código de salida {rc}.]"
+
+    def _herramienta_vista(self, args):
         """P2: antes de mirar la orden, lo que ya se sabe de esta petición. Lo bloqueado tal cual no se vuelve a juzgar, y una orden sobre lo mismo que ya ha
         fallado MAX_FALLOS_MISMA_VIA veces (la misma vía, aunque cambien las opciones o las comillas) no se ejecuta: se le pide otra estrategia, con el
         estado delante. Por hechos (programa y lo que nombra), sin nombres de programas ni de acciones."""
@@ -1914,8 +1976,9 @@ class Ejecutor:
             except Exception as e:
                 log(f"Música: no he podido preguntar qué es lo más parecido ({e!r})")
                 return None
-        if not elegido:
-            log("Música: nada de lo encontrado ni de tu vocabulario es lo que pediste (lo entiende la IA)")
+        if not elegido or elegido[0] == "ninguno":
+            log("Música: nada de lo encontrado ni de tu vocabulario es lo que pediste (lo entiende la IA)" if elegido else
+                "Música: no he podido preguntar qué es lo más parecido (la IA no contestó)")
             return None
         clave, nombre = elegido
         indice = int(clave[1:]) - 1
@@ -2869,6 +2932,8 @@ class Ejecutor:
                 anotar(f"[abierto, sigue en marcha] {comando}")
                 return ("El programa se ha abierto y sigue en marcha, que es lo normal en una aplicación con ventana. Ya está abierto: no hay nada "
                         "que esperar ni que avisar cuando se cierre.")
+            with _cerrojo_en_marcha:
+                _en_marcha[proc.pid] = (proc, comando, inicio)                 # P11: para que otra orden sobre lo mismo espere a que acabe
             threading.Thread(target=self._vigilar, args=(proc, comando, motivo, self._ctx_fondo, self.pregunta_pura, self.profundidad, self.origen,
                                                          kernel_antes), daemon=True).start()
             anotar(f"[segundo plano] {comando}")
