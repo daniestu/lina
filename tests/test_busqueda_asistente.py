@@ -82,7 +82,7 @@ def test_si_se_busco_con_exito_se_corrige(lina):
 def test_si_nada_dio_resultados_se_dice_el_motivo_de_verdad(lina):
     lina.busquedas_hechas = [NADA]
     r = lina._sin_negar_internet("Lo siento, no puedo acceder a internet.")
-    assert r.startswith("No he podido buscarlo: no tienes clave de Tavily y Wikipedia") and "lina bienvenida" in r
+    assert "No he podido buscarlo: Wikipedia y las wikis de juegos no tienen nada sobre esto." in r and "Tavily" not in r and "lina bienvenida" not in r
 
 
 def test_con_ninguna_se_dice_que_esta_apagado_y_como_saltarlo(lina, monkeypatch):

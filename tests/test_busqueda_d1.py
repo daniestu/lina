@@ -48,15 +48,19 @@ NADA_SIN_TAVILY = BUS.Resultado(motivos=["no tienes clave de Tavily", "Wikipedia
 NADA_TAVILY_LIMITE = BUS.Resultado(motivos=["Tavily ha llegado a su límite"])
 
 
-def test_sin_tavily_termina_con_la_clave_gratuita():
-    t = BUS.aviso_de_fallo([NADA_SIN_TAVILY], hay_tavily=False)
-    assert t.startswith("No he podido buscarlo: no tienes clave de Tavily y Wikipedia y las wikis no sirven")
-    assert t.endswith("Con una clave gratuita de Tavily buscaría noticias, precios y horarios: lina bienvenida.")
+def test_el_aviso_es_una_frase_breve_sin_hablar_de_claves():
+    """P10 (lo pidió el mantenedor): un fallo se dice una vez y breve; lo que falta por configurar se avisa aparte, una vez (aviso_busqueda)."""
+    t = BUS.aviso_de_fallo([NADA_SIN_TAVILY])
+    assert t == "No he podido buscarlo: Wikipedia y las wikis no sirven para datos del momento como precios, noticias, el tiempo o resultados."
+    assert "Tavily" not in t and "lina bienvenida" not in t and "clave" not in t
 
 
-def test_con_tavily_que_ha_fallado_termina_con_lina_doctor():
-    t = BUS.aviso_de_fallo([NADA_TAVILY_LIMITE], hay_tavily=True)
-    assert t == "No he podido buscarlo: Tavily ha llegado a su límite. Mira qué le pasa con lina doctor." and "clave gratuita" not in t
+def test_un_fallo_de_tavily_se_dice_sin_mandar_a_ninguna_parte():
+    assert BUS.aviso_de_fallo([NADA_TAVILY_LIMITE]) == "No he podido buscarlo: Tavily ha llegado a su límite."
+
+
+def test_si_solo_hay_motivos_de_configuracion_se_dice_sin_motivo():
+    assert BUS.aviso_de_fallo([BUS.Resultado(motivos=["no tienes clave de Tavily"], sin_tavily=True)]) == "No he podido buscarlo."
 
 
 @pytest.fixture
@@ -75,7 +79,14 @@ def lina(monkeypatch):
 def test_si_nada_dio_resultados_y_no_lo_dice_se_anade_el_motivo(lina, dice):
     """A13: contesta la IA; el código solo comprueba el hecho de que no se encontró nada y, si la respuesta lo calla, añade el motivo real."""
     lina.pregunta_pura = "qué tiempo hará mañana en Sevilla"
-    assert lina._aviso_de_fallo_de_busqueda(dice) == (dice + " " + BUS.aviso_de_fallo([NADA_SIN_TAVILY], hay_tavily=False)).strip()
+    assert lina._aviso_de_fallo_de_busqueda(dice) == (dice + " " + BUS.aviso_de_fallo([NADA_SIN_TAVILY])).strip()
+
+
+def test_si_buscar_fue_un_rodeo_su_fallo_no_se_anade(lina):
+    """P10, caso de la medida de P9: pidió música, se buscó en la web de rodeo y falló; la respuesta ya habla de la música: no se añade el fallo."""
+    lina.pregunta_pura = "con una canción de Zarandoy"
+    lina.acciones_turno.append(("ejecutar_comando", {"comando": "lina musica poner Zarandoy"}, "código de salida: 3"))
+    assert lina._aviso_de_fallo_de_busqueda("No encuentro esa canción.") == "No encuentro esa canción."
 
 
 @pytest.mark.parametrize("dice", ["No he podido buscarlo: no tienes clave de Tavily.", "No lo he encontrado en ninguna web.", "No puedo confirmarlo ahora mismo."])

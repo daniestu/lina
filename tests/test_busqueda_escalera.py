@@ -220,16 +220,17 @@ def test_con_google_solo_gemini_y_duckduckgo(entorno, monkeypatch):
 def test_sin_resultados_la_ia_recibe_el_motivo_y_la_prohibicion(entorno, monkeypatch):
     monkeypatch.setattr(BUS, "resultados_wiki", lambda consulta, **k: ([], BUS.T(BUS.M_WIKI_NADA)))
     texto = BUS.como_texto(BUS.buscar("calendario de LoL"))
-    assert texto.startswith("NO SE HA PODIDO BUSCAR") and "no tienes clave de Tavily" in texto
-    assert "NUNCA digas que no tienes acceso a internet" in texto and "clave gratuita de Tavily" in texto
+    assert texto.startswith("NO SE HA PODIDO BUSCAR") and "Wikipedia y las wikis de juegos no tienen nada" in texto
+    assert "NUNCA digas que no tienes acceso a internet" in texto and "una sola vez y en una frase breve" in texto
+    assert "no tienes clave de Tavily" not in texto and "lina bienvenida" not in texto and "no hables de claves" in texto      # P10
 
 
-def test_la_frase_del_codigo_da_el_motivo_y_sugiere_tavily(entorno, monkeypatch):
+def test_la_frase_del_codigo_da_el_motivo_breve_sin_hablar_de_claves(entorno, monkeypatch):
     entorno(gratis="GRATIS-1")
     BUS._bloquear("GRATIS-1", "gratis")
     monkeypatch.setattr(BUS, "resultados_wiki", lambda consulta, **k: ([], BUS.T(BUS.M_WIKI_NADA)))
     frase = BUS.frase_de_fallo([BUS.buscar("x")])
-    assert frase.startswith("No he podido buscarlo: no tienes clave de Tavily y Wikipedia") and "lina bienvenida" in frase
+    assert frase == "No he podido buscarlo: Wikipedia y las wikis de juegos no tienen nada sobre esto."     # P10: una frase, sin claves
     assert "acceso a internet" not in frase and "Google" not in frase       # lo de la gratuita no se dice en voz: solo lo que el usuario puede arreglar
 
 

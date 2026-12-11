@@ -2659,11 +2659,14 @@ class Asistente(TareaActual, MixinOrganizacion, MixinPantalla, MixinAjustes, Mix
 
     def _aviso_de_fallo_de_busqueda(self, texto):
         """Ninguna búsqueda ni lectura dio nada (un hecho) y la respuesta no lo reconoce: se añade el motivo real, escrito por el código. La IA decide qué
-        decir (A13); el código solo comprueba que no se calle que no encontró nada."""
+        decir (A13); el código solo comprueba que no se calle que no encontró nada. P10: solo si en la petición no se hizo nada más que buscar y leer
+        (si además se puso música o se miró el equipo, la búsqueda fue un rodeo y su fallo no es la respuesta), y en una frase breve."""
         hechas = getattr(self, "busquedas_hechas", []) or []
         acciones = getattr(self, "acciones_turno", []) or []
         if (not hechas or any(r.resultados for r in hechas) or getattr(self, "fuente_turno", None) or self.ejecutor.pendientes
                 or any(str(r).startswith(("RESULTADOS DE BÚSQUEDA", "CONTENIDO DE LA PÁGINA", "DATOS COMPROBADOS")) for _, _, r in acciones)
+                or any(n not in SOLO_WEB and n not in HERRAMIENTAS_META for n, _, _ in acciones)   # P10: buscar era un rodeo, no lo pedido
+
                 or self._RECONOCE_FALLO.search(C.normalizar(texto))):
             return texto
         aviso = BUS.aviso_de_fallo(hechas)

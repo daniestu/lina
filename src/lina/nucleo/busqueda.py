@@ -501,19 +501,33 @@ def como_texto(res):
         return IA._resultados_como_texto(res.resultados) + aviso_wiki + (
             f"\nWEBS DE ESTOS RESULTADOS: {', '.join(webs)}. Si dices de dónde sale el dato, nombra SOLO una de estas webs por su dominio (por ejemplo "
             f"«según {webs[0]}»); no atribuyas nada a otra web, wiki o medio que no esté en esta lista." if webs else "")
-    motivos = "; ".join(res.motivos) or T(M_WIKI_NADA)
-    return (f"NO SE HA PODIDO BUSCAR: {motivos}. Díselo al usuario en una frase con ese motivo; NUNCA digas que no tienes acceso a internet. Si añades algo "
-            "de memoria, di que no lo has comprobado."
-            + (" Sugiere en pocas palabras una clave gratuita de Tavily, que se configura con lina bienvenida." if res.sin_tavily else ""))
+    motivos = "; ".join(_sin_configuracion(res.motivos)) or T(M_WIKI_NADA)
+    return (f"NO SE HA PODIDO BUSCAR: {motivos}. Si lo pedido era esto, díselo al usuario una sola vez y en una frase breve; NUNCA digas que no tienes "
+            "acceso a internet, y no hables de claves ni de configuración (eso se le avisa aparte, una vez). Si añades algo de memoria, di que no lo has "
+            "comprobado.")
+
+
+# P10 (2026-12-11, lo pidió el mantenedor): un fallo se dice una vez y breve, sin hablar de claves ni de configuración. Lo que falta por configurar ya
+# se avisa aparte y una sola vez (aviso_busqueda: la notificación de la primera vez que se busca sin Tavily, los límites de Tavily). Caso de la medida
+# de P9: «…no he podido buscarlo: no tienes clave de Tavily y… Con una clave gratuita de Tavily buscaría noticias, precios y horarios: lina bienvenida».
+_DE_CONFIGURACION = (M_SIN_TAVILY, M_SIN_PAGO, M_GOOGLE_GRATIS)        # el tope de gasto de tu clave de pago sí se dice
+
+
+def _sin_configuracion(motivos):
+    """Los motivos sin repetir y sin los que son de claves o configuración."""
+    de_configuracion = {T(m) for m in _DE_CONFIGURACION}
+    return [m for m in dict.fromkeys(motivos) if m and m not in de_configuracion]
+
+
+def _frase_breve(resultados):
+    """«No he podido buscarlo: <un motivo>.», con el último motivo que no es de configuración, o «No he podido buscarlo.» si no queda ninguno."""
+    utiles = _sin_configuracion([m for r in resultados for m in r.motivos])
+    return T("No he podido buscarlo: {motivos}.", motivos=utiles[-1]) if utiles else T("No he podido buscarlo.")
 
 
 def frase_de_fallo(resultados):
-    """Lo que dice el código si la respuesta habla de «no tener acceso a internet» y nada se pudo buscar: el motivo de verdad, corto."""
-    motivos = [m for r in resultados for m in r.motivos]
-    sin_tavily = any(r.sin_tavily for r in resultados)
-    utiles = [m for m in dict.fromkeys(motivos) if m != T(M_GOOGLE_GRATIS)] or list(dict.fromkeys(motivos))
-    frase = T("No he podido buscarlo: {motivos}.", motivos=T(" y ").join(utiles[-2:])) if utiles else T("No he podido buscarlo.")
-    return frase + (" " + T("Con una clave gratuita de Tavily buscaría noticias, precios y horarios: lina bienvenida.") if sin_tavily else "")
+    """Lo que dice el código si la respuesta habla de «no tener acceso a internet» y nada se pudo buscar: el motivo de verdad, en una frase breve (P10)."""
+    return _frase_breve(resultados)
 
 
 # ---------------------------------------------------------------- de dónde dice la respuesta que sale el dato
@@ -702,19 +716,10 @@ def cifras_sin_respaldo(respuesta, resultados, pregunta="", ahora=None):
 
 
 # ---------------------------------------------------------------- el aviso cuando no se pudo buscar
-def aviso_de_fallo(resultados, hay_tavily=None):
-    """Lo que dice Lina, escrito por el código, si la pregunta pedía un dato actual y ninguna búsqueda dio nada: el motivo real y, al final, qué hacer.
-    Sin clave de Tavily, la clave gratuita con lina bienvenida; si ya la tienes y lo que falló fue Tavily, lina doctor (sugerir lo que ya tienes sería falso)."""
-    hay_tavily = bool(CL.obtener("tavily")) if hay_tavily is None else hay_tavily
-    motivos = [m for r in resultados for m in r.motivos]
-    utiles = [m for m in dict.fromkeys(motivos) if m != T(M_GOOGLE_GRATIS)] or list(dict.fromkeys(motivos))
-    frase = T("No he podido buscarlo: {motivos}.", motivos=T(" y ").join(utiles[-2:])) if utiles else T("No he podido buscarlo.")
-    tavily_fallo = any(m in (T(M_TAVILY_FALLO), T(M_TAVILY_LIMITE)) for m in motivos)
-    if hay_tavily and tavily_fallo:
-        return frase + " " + T("Mira qué le pasa con lina doctor.")
-    if hay_tavily:
-        return frase
-    return frase + " " + T("Con una clave gratuita de Tavily buscaría noticias, precios y horarios: lina bienvenida.")
+def aviso_de_fallo(resultados):
+    """Lo que dice Lina, escrito por el código, si ninguna búsqueda dio nada y la respuesta lo calla: una frase breve con el motivo real (P10: sin
+    sugerir claves ni comandos; lo que falta por configurar se avisa aparte y una vez)."""
+    return _frase_breve(resultados)
 
 
 # ---------------------------------------------------------------- «búscalo igualmente» con ia.busqueda = ninguna
