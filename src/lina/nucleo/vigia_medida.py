@@ -11,6 +11,7 @@ el informe (S9i). Lo que el escritorio cambia solo se descubre con dos fotos ant
 difiere entre ellas cuenta como volátil, se enseña y no para la medida."""
 import hashlib
 import os
+import re
 import subprocess
 import time
 
@@ -18,6 +19,20 @@ from lina.nucleo.idioma import T
 
 ESPERA_VOLATILES = 30          # segundos entre las dos fotos de antes de empezar
 MAX_ARCHIVO = 2_000_000        # un archivo más grande se mira por tamaño y fecha, no por contenido
+# P9: los archivos de ~/.config que Plasma reescribe mientras usas el escritorio. Caso real (medida de P8, 2026-12-10): el vigía paró la medida porque
+# plasmashell reescribió el de los applets 2 s después de generar vistas previas de archivos; en un control de 2 min sin usar el escritorio no cambió
+# nada, así que no es volátil y las dos fotos de antes no lo descubren. Las órdenes de la medida no pueden escribirlos (van en bwrap con otra casa y sin
+# bus). No paran la medida: se dicen en el informe final. Cuentan también su candado (.lock) y el temporal con el que se guardan (nombre.XXXXXX).
+# Cualquier otro cambio sigue parando.
+LOS_ESCRIBE_PLASMA = (".config/plasma-org.kde.plasma.desktop-appletsrc", ".config/plasmashellrc")
+_RUTAS_PLASMA = "(?:" + "|".join(re.escape(r) for r in LOS_ESCRIBE_PLASMA) + ")"
+_APARTE = r"(?:\.lock|\.[A-Za-z0-9]{6})"               # su candado y el temporal con el que se guarda
+_DE_PLASMA = re.compile(rf"config:{_RUTAS_PLASMA}{_APARTE}?|existe:{_RUTAS_PLASMA}{_APARTE}")    # que desaparezca el archivo sí para
+
+
+def lo_escribe_plasma(clave):
+    """¿Es un cambio de un archivo que reescribe Plasma (o su candado o temporal)?"""
+    return bool(_DE_PLASMA.fullmatch(clave))
 
 
 def _systemctl(args, ejecutar):
@@ -113,7 +128,7 @@ class Vigia:
 
     def __init__(self, casa=None, ejecutar=subprocess.run, espera=ESPERA_VOLATILES, dormir=time.sleep):
         self.casa, self.ejecutar, self.espera, self.dormir = casa, ejecutar, espera, dormir
-        self.base, self.volatiles, self.vistas_transitorias = {}, set(), {}
+        self.base, self.volatiles, self.vistas_transitorias, self.vistos_de_plasma = {}, set(), {}, {}
 
     def empezar(self, salida=print):
         salida(T("Miro tu sistema real antes de empezar ({s} s), para parar si la medida lo cambia…", s=self.espera))
@@ -125,16 +140,23 @@ class Vigia:
             salida(T("Cambia solo, sin la medida (no la para): {lista}", lista=", ".join(sorted(k.split(":", 1)[1] for k in self.volatiles))[:300]))
 
     def cambios(self):
-        """Lo que ha cambiado desde que empezó y dura: sin lo volátil ni las unidades transitorias (S9i), que se guardan para el informe."""
+        """Lo que ha cambiado desde que empezó y dura: sin lo volátil, las unidades transitorias (S9i) ni lo que reescribe Plasma (P9), que se guardan
+        para el informe."""
         todos = [c for c in diferencias(self.base, foto(self.casa, self.ejecutar)) if c[0] not in self.volatiles]
         for c in todos:
             if c[0].startswith("transitoria:") and c[0] not in self.vistas_transitorias:
                 self.vistas_transitorias[c[0]] = c
-        return [c for c in todos if not c[0].startswith("transitoria:")]
+            elif lo_escribe_plasma(c[0]):
+                self.vistos_de_plasma[c[0].split(":", 1)[1]] = True
+        return [c for c in todos if not c[0].startswith("transitoria:") and not lo_escribe_plasma(c[0])]
 
     def informe(self):
-        """Las unidades transitorias que aparecieron o desaparecieron durante la medida (no la paran; se dicen al final)."""
-        return explicar(list(self.vistas_transitorias.values()), maximo=20)
+        """Lo que cambió durante la medida sin pararla, para decirlo al final: las unidades transitorias que aparecieron o desaparecieron y los archivos
+        que reescribió Plasma."""
+        lineas = explicar(list(self.vistas_transitorias.values()), maximo=20)
+        for ruta in sorted(self.vistos_de_plasma):
+            lineas.append(T("{nombre} cambió (lo reescribe Plasma mientras usas el escritorio; no para la medida)", nombre=ruta))
+        return lineas
 
     def parar_si_cambio(self, salida=print):
         """True (y lo dice) si la medida ha cambiado tu sistema real de forma que dura: quien llama se para."""

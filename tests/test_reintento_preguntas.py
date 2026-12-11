@@ -307,12 +307,31 @@ def test_si_la_ia_dice_que_es_saber_solo_la_web(lina):
     assert lina.reintento_solo_web is True
 
 
-@pytest.mark.parametrize("peticion, solo_web", [(FROPNICADOR, False), ("¿Dónde se descarga Fropnicador?", True)])
-def test_si_la_ia_no_contesta_decide_la_forma_de_la_frase(lina, peticion, solo_web):
-    """P8 (2026-12-10, medido): con Google lento la consulta no contestó y «Instálame Thrognicador» se trató como pregunta (solo la web)."""
+@pytest.mark.parametrize("peticion", [FROPNICADOR, "¿Dónde se descarga Fropnicador?"])
+def test_si_la_ia_no_contesta_se_insiste_solo_mirando_sea_cual_sea_la_forma(lina, peticion):
+    """P8 (2026-12-10, medido): con Google lento la consulta no contestó y «Instálame Thrognicador» se trató como pregunta (solo la web). P9 (decidido
+    por el mantenedor): sin respuesta no decide una lista de frases de pregunta; se insiste con herramientas de solo lectura."""
     lina.pide = None
     _insistir(lina, peticion, "No he podido encontrar ningún programa llamado Fropnicador.")
-    assert lina.reintento_solo_web is solo_web
+    args, k = _llamada(lina)
+    assert lina.reintento_solo_web is False and lina.reintento_solo_mirando is True and k["herramientas"] == HERRAMIENTAS
+    assert "solo puedes MIRAR" in args[2] and "pidió HACER algo" not in args[2]
+
+
+def test_solo_mirando_no_deja_cambiar_nada_y_si_mirar(lina):
+    """P9: en ese intento, lo que cambia el equipo no se ejecuta; buscar en la web, consultar y las órdenes de solo lectura, sí."""
+    lina.reintento_solo_mirando = True
+    lina._es_accion = lambda n, a: n == "abrir_app" or "pacman -S " in str((a or {}).get("comando", ""))
+    r = lina.ejecutar_herramienta("ejecutar_comando", {"comando": "sudo pacman -S trojita"})
+    assert r.startswith("NO EJECUTADO") and "solo puedes MIRAR" in r
+    assert lina.ejecutar_herramienta("abrir_app", {"nombre": "steam"}).startswith("NO EJECUTADO")
+
+
+def test_con_la_ia_diciendo_hacer_no_hay_limite(lina):
+    lina.pide = "hacer"
+    _insistir(lina, FROPNICADOR, "No he podido encontrar ningún programa llamado Fropnicador.")
+    args, _ = _llamada(lina)
+    assert lina.reintento_solo_mirando is False and "solo puedes MIRAR" not in args[2] and "pidió HACER algo" in args[2]
 
 
 def test_la_lista_solo_acelera_y_los_hechos_deciden_antes_que_la_ia(lina):

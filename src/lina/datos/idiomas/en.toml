@@ -1306,6 +1306,8 @@
 "Asistente" = "Assistant"
 "Cambia solo, sin la medida (no la para): {lista}" = "Changes by itself, without the measurement (doesn't stop it): {lista}"
 "ME PARO: la medida ha cambiado tu sistema real. Lo que ha cambiado: {lista}. No deshago nada: decide tú." = "STOPPING: the measurement has changed your real system. What changed: {lista}. I don't undo anything: you decide."
+"Vigía, cambió durante la medida sin pararla: {lista}." = "Watchdog, changed during the measurement without stopping it: {lista}."
+"{nombre} cambió (lo reescribe Plasma mientras usas el escritorio; no para la medida)" = "{nombre} changed (Plasma rewrites it while you use the desktop; it doesn't stop the measurement)"
 "Miro tu sistema real antes de empezar ({s} s), para parar si la medida lo cambia…" = "Looking at your real system before starting ({s} s), to stop if the measurement changes it…"
 "ha aparecido {nombre} ({valor})" = "{nombre} appeared ({valor})"
 "ha desaparecido {nombre}" = "{nombre} disappeared"

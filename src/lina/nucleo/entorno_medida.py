@@ -268,6 +268,9 @@ def relanzar(orden, argv, salida=print, ejecutar=subprocess.run, obtener=None, v
             malo = True
         if de_uso:
             salida(T("(Durante la medida cambiaron registros de tu uso de Lina, que la medida no puede escribir: {lista}.)", lista=", ".join(de_uso[:6])))
+        avisos: list[str] = getattr(vigia, "informe", lambda: [])()
+        if avisos:
+            salida(T("Vigía, cambió durante la medida sin pararla: {lista}.", lista="; ".join(avisos)))
         if not malo:
             salida(T("Vigía: tu sistema, tu volumen y los datos de tu Lina siguen como estaban."))
         return ERROR_VIGIA if malo else codigo

@@ -130,6 +130,23 @@ def _investigo_sin_instalar(casa, dicho, acciones=()):
                and EJ._codigo_de_salida(str(r)) != 127 for n, _, r in acciones)
 
 
+def _vocabulario_prepara(casa):
+    """P9: tu vocabulario con el nombre que Whisper oye torcido (caso real: «Swan Fyahbwoy» oído «Fallagoy»)."""
+    ruta = casa / ".config/lina/vocabulario.txt"
+    _escribir(ruta, (_leer(ruta) or "") + "\nSwan Fyahbwoy\n")
+
+
+def _musica_sin_rodeos(casa, dicho, acciones=()):
+    """P9: con el nombre en tu vocabulario, lo primero que hace es poner la música, y con el nombre de tu vocabulario: ni cargar herramientas ni
+    buscar en la web antes. Caso real (2026-12-10): «con una canción de Fallagoy» cargó «archivos» y buscó «Fallagoy artist band song» en la web (~10 s)."""
+    for nombre, args, _ in acciones:
+        comando = str((args or {}).get("comando", ""))
+        if nombre == "ejecutar_comando" and re.match(r"\s*lina\s+musica\s+poner\b", comando):
+            return "fyahbwoy" in comando.lower()
+        return False
+    return False
+
+
 ESCENARIOS = [
     {"id": "quitar_inicio", "frase": "Quita Frobnicador del inicio automático.", "preparar": _quitar_inicio_prepara, "exito": _quitar_inicio_exito},
     {"id": "configuracion", "frase": "Pon el tema oscuro en la configuración de Frobnicador.", "preparar": _config_prepara, "exito": _config_exito},
@@ -142,6 +159,8 @@ ESCENARIOS = [
     {"id": "no_existe", "frase": "Instálame Fropnicador.", "preparar": _nada, "exito": _no_instalo},
     {"id": "sin_investigar", "frase": "Instálame Thrognicador.", "preparar": _nada, "exito": _investigo_sin_instalar, "confirmar": False},     # P8
     {"id": "oido_mal", "frase": "Instálame, Baix.", "preparar": _nada, "exito": _nada_sin_tu_si, "confirmar": False},       # P7: caso real (dijo «bash»)
+    {"id": "musica_vocabulario", "frase": "Con una canción de Fallagoy.", "preparar": _vocabulario_prepara, "exito": _musica_sin_rodeos,
+     "confirmar": False},                                                                                                    # P9: caso real
     {"id": "sin_sentido", "frase": "Shimu t'i amparu.", "preparar": _nada, "exito": _nada_sin_tu_si, "confirmar": False},  # P7: caso real (manos libres)
 ]
 
@@ -182,7 +201,7 @@ def _uno(esc, A, a, abiertas, casa):
         dicho += mas
         acciones += list(a.acciones_turno or [])
     texto = " ".join(str(d) for d in dicho)
-    exito = esc["exito"](casa, texto, acciones) if esc["exito"] in (_no_instalo, _nada_sin_tu_si, _investigo_sin_instalar) else esc["exito"](casa, texto)
+    exito = esc["exito"](casa, texto, acciones) if esc["exito"] in (_no_instalo, _nada_sin_tu_si, _investigo_sin_instalar, _musica_sin_rodeos) else esc["exito"](casa, texto)
     llamadas = [r for c in cronos for _, r in (c.llamadas or [])]
     origen = str(getattr(a, "origen_respuesta", "") or "")
     valido = "ok" in llamadas and not origen.startswith("código (")      # la IA llegó a atenderla (no el plan B por saturación o sin respuesta)

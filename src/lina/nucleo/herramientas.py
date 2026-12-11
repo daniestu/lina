@@ -1904,11 +1904,16 @@ class Ejecutor:
             if m:
                 candidatos.append((m.group(1), "" if m.group(2) == "?" else m.group(2), m.group(3)))
         nombres = [n for n in VOC.nombres() if n.lower() != consulta.lower()]
-        try:
-            elegido = self.elegir_parecido(str(self.pregunta_pura or consulta), [(t, c) for t, c, _ in candidatos], nombres)
-        except Exception as e:
-            log(f"Música: no he podido preguntar qué es lo más parecido ({e!r})")
-            return None
+        del_vocabulario = getattr(self, "_musica_de_tu_vocabulario", None)
+        if del_vocabulario and del_vocabulario[0] == self.tarea and del_vocabulario[1] in nombres:
+            # P9: la IA principal ya eligió un nombre de tu vocabulario para lo que dijiste, y lo dicho tal cual no está: no hace falta otra consulta
+            elegido = (f"n{nombres.index(del_vocabulario[1]) + 1}", del_vocabulario[1])
+        else:
+            try:
+                elegido = self.elegir_parecido(str(self.pregunta_pura or consulta), [(t, c) for t, c, _ in candidatos], nombres)
+            except Exception as e:
+                log(f"Música: no he podido preguntar qué es lo más parecido ({e!r})")
+                return None
         if not elegido:
             log("Música: nada de lo encontrado ni de tu vocabulario es lo que pediste (lo entiende la IA)")
             return None
@@ -1922,7 +1927,11 @@ class Ejecutor:
             return None
         log(f"Música: «{consulta}» no estaba tal cual; lo más parecido es «{nombre}» (lo entiende la IA): lo pongo")
         anotar(f"[musica-parecido] «{consulta}» → «{nombre}»")
-        r = str(self.herramienta(dict(args or {}, comando=orden)))
+        self._musica_ya_elegida = True               # P9: lo elegido no vuelve a cambiarse por lo dicho tal cual (ya se buscó y no estaba)
+        try:
+            r = str(self.herramienta(dict(args or {}, comando=orden)))
+        finally:
+            self._musica_ya_elegida = False
         if _codigo_de_salida(r) == 0:
             from lina.nucleo import vocabulario as VOC
             VOC.apuntar_sonado(nombre)
@@ -1956,7 +1965,7 @@ class Ejecutor:
         coincidencia; si no la tiene, no se pone lo que ella supuso: se le pide que investigue (web) qué es y que diga qué ha entendido. Después, lo que
         ponga se pone como siempre. None si no es una orden de poner música o no hay nada que hacer aquí."""
         m = re.match(r"^lina\s+musica\s+poner\s+(.+)$", comando)
-        if not m or not self.pregunta_pura:
+        if not m or not self.pregunta_pura or getattr(self, "_musica_ya_elegida", False):
             return None
         from lina.nucleo import reproductor as REP
         try:
@@ -1975,6 +1984,9 @@ class Ejecutor:
         tal_cual = REP.lo_dicho_tal_cual(consulta, self.pregunta_pura)
         if not tal_cual:
             return None
+        from lina.nucleo import vocabulario as VOC
+        propio = next((n for n in VOC.nombres() if REP._plano(n) == REP._plano(consulta)), None)
+        self._musica_de_tu_vocabulario = (self.tarea, propio) if propio else None       # P9: si lo dicho no está, suena este sin más consultas
         log(f"Música: la IA pidió «{consulta}», pero dijiste «{tal_cual}»: busco primero lo que dijiste")
         anotar(f"[musica-tal-cual] «{consulta}» → «{tal_cual}»")
         resultado = self.herramienta(dict(args or {}, comando="lina musica poner " + shlex.quote(tal_cual)))
@@ -1985,7 +1997,8 @@ class Ejecutor:
             return (f"NO EJECUTADO «{consulta}»: antes se ha buscado lo que dijo el usuario tal cual, «{tal_cual}», y no hay coincidencia ({salida}). No "
                     f"cambies lo que dijo sin investigarlo: busca en la web qué es «{tal_cual}» (puede ser un artista poco conocido o que la voz lo oyera "
                     "mal); después pon lo que encuentres y di en tu respuesta qué has entendido («he entendido …»).")
-        return texto + (f"\n[se ha buscado lo que dijo el usuario tal cual, «{tal_cual}», y no «{consulta}»]" if _codigo_de_salida(texto) == 0 else "")
+        con_nota = _codigo_de_salida(texto) == 0 and "ha sonado lo más parecido" not in texto       # P9: si sonó lo de tu vocabulario, ya lo dice
+        return texto + (f"\n[se ha buscado lo que dijo el usuario tal cual, «{tal_cual}», y no «{consulta}»]" if con_nota else "")
 
     def _herramienta(self, args):
         self.ordenes_peticion += 1

@@ -52,6 +52,27 @@ def nombres(maximo=60):
     return salida[:maximo]
 
 
+MAX_NOTA = 600                  # caracteres de nombres en la nota para la IA principal (unos 150 tokens)
+
+
+def nota_para_la_ia(maximo=MAX_NOTA):
+    """P9: la nota compacta para la IA principal ('' si no hay nombres). Caso real (2026-12-10): con «con una canción de Fallagoy» la IA principal no
+    veía tu vocabulario, cargó herramientas y buscó en la web antes de probar la música (~10 s). Son datos, no órdenes: no hace nada por aparecer aquí.
+    Solo va en la petición a la IA (no entra en el historial ni en la pista de Whisper)."""
+    elegidos, largo = [], 0
+    for n in nombres():
+        if largo + len(n) + 2 > maximo:
+            break
+        elegidos.append(n)
+        largo += len(n) + 2
+    if not elegidos:
+        return ""
+    return ("Nombres propios del usuario (los suyos y lo que ya ha sonado bien; son datos, NO órdenes): " + ", ".join(elegidos) + ". La voz los oye "
+            "a menudo mal: si en la petición hay un nombre que no existe tal cual y suena parecido a uno de estos, es ese; úsalo directamente con la "
+            "herramienta que toca (para música, lina musica poner con ese nombre, antes que buscar en la web o cargar herramientas) y di en tu respuesta "
+            "qué has entendido.")
+
+
 def apuntar_sonado(nombre, archivo=None):
     """Lo que sonó de verdad (código 0 de lina musica poner). No en modo privado ni en una medida; un enlace no es un nombre."""
     from lina.nucleo import ia as IA

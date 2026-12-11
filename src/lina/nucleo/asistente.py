@@ -57,6 +57,7 @@ from lina.escritorio import sesion as SES
 from lina.nucleo import memoria as MEM
 from lina.nucleo import modelos as MODELOS
 from lina.nucleo import reproductor as REPRO
+from lina.nucleo import vocabulario as VOCAB
 from lina.voz import atenuador as ATE
 from lina.voz import fin_de_frase as FDF
 from lina.voz import piper_residente as PIPER_RES
@@ -70,7 +71,7 @@ from PIL import Image
 
 from lina.nucleo import comandos as C
 from lina.nucleo import grupos as G
-from lina.nucleo.turnos import HERRAMIENTAS_META, afirma_fuente, correccion_de_fuente, enlace_sin_comprobar, orden_de_cortesia, hechos_de_peticion, motivo_corto, nota_de_hechos, pagina_que_no_es, aperturas_web, direcciones_que_abre, origen_de_direccion, nota_de_direccion_sin_origen, sin_lo_no_abierto, pide_hacer, pregunta_por_lo_anterior, sin_efecto, pide_accion, pide_contenido, solo_herramientas_meta, solo_se_informo, es_pregunta, niega_internet
+from lina.nucleo.turnos import HERRAMIENTAS_DE_INFORMAR, HERRAMIENTAS_META, afirma_fuente, correccion_de_fuente, enlace_sin_comprobar, orden_de_cortesia, hechos_de_peticion, motivo_corto, nota_de_hechos, pagina_que_no_es, aperturas_web, direcciones_que_abre, origen_de_direccion, nota_de_direccion_sin_origen, sin_lo_no_abierto, pide_hacer, pregunta_por_lo_anterior, sin_efecto, pide_accion, pide_contenido, solo_herramientas_meta, solo_se_informo, es_pregunta, niega_internet
 try:
     from lina.modulos import web as W
 except ImportError:
@@ -546,7 +547,7 @@ class TareaActual:
     fuente_turno: Any = None
     compatibilidad_turno: Any = None
     _juicio_buscar: Any = None       # A14: lo que dijo la mini-consulta de «¿pides buscar?» en esta petición (None: aún no se ha preguntado)
-    fuente_cerrada = reintento_solo_web = turno_aceptado = insistiendo = False
+    fuente_cerrada = reintento_solo_web = reintento_solo_mirando = turno_aceptado = insistiendo = False
     max_tiempo, max_tokens, max_busquedas = MAX_TIEMPO_TAREA, MAX_TOKENS_TAREA, MAX_BUSQUEDAS
     obstaculo = pedir_profundo = modo_actual = nota_captura = ""
     miradas: int = 0
@@ -630,6 +631,7 @@ class Asistente(TareaActual, MixinOrganizacion, MixinPantalla, MixinAjustes, Mix
         self.fuente_turno, self.fuentes_turno = None, {}       # qué pasó con la fuente en esta petición: lo escribe el código
         self.fuente_cerrada = False                            # tras usar una fuente no se reintenta a fondo ni se pasa de la web
         self.reintento_solo_web = False                        # S12: al insistir en una pregunta solo cabe la web
+        self.reintento_solo_mirando = False                    # P9: si la IA no dijo si pide hacer algo, al insistir solo se mira
         self.acciones_turno = []       # todo lo que se ha ejecutado de verdad en esta pregunta: (herramienta, datos, resultado)
         self.acciones_confirmadas = []  # lo que se ejecutó al decir «sí», para contarlo aunque Gemini falle
         self.t_tarea = time.time()      # cuándo empezó la petición actual (para el tope de tiempo)
@@ -1293,6 +1295,9 @@ class Asistente(TareaActual, MixinOrganizacion, MixinPantalla, MixinAjustes, Mix
             if recuerdos:
                 pregunta += f"\n[SISTEMA: {recuerdos}]"
                 log("Memoria: le paso a la IA lo que me pediste recordar y viene al caso")
+        vocabulario = VOCAB.nota_para_la_ia()                       # P9: tus nombres, compactos; solo en esta petición (no en el historial ni en Whisper)
+        if vocabulario:
+            pregunta += f"\n[SISTEMA: {vocabulario}]"
         pregunta += f"\n[SISTEMA: {texto_fecha_hora()}]"            # la hora no se inventa ni se reutiliza: va en cada petición (y no entra en el historial)
         previas = []                                              # lo último que pidió el usuario: para «ahora desactívala», que sola no dice de qué habla
         for h in reversed(self.historial):
@@ -2112,6 +2117,11 @@ class Asistente(TareaActual, MixinOrganizacion, MixinPantalla, MixinAjustes, Mix
         if (self.fuente_cerrada or self.reintento_solo_web) and nombre not in SOLO_WEB:
             log(f"{nombre} rechazada: en esta parte de la petición solo cabe la web")
             return "Aquí no hace falta nada más: responde ya con lo que tienes, sin más herramientas."
+        if self.reintento_solo_mirando and nombre not in HERRAMIENTAS_DE_INFORMAR and self._es_accion(nombre, args):
+            log(f"{nombre} no ejecutada: al insistir sin saber si pide hacer algo solo se mira")
+            return ("NO EJECUTADO: en este intento solo puedes MIRAR (buscar en la web, herramientas de consulta y órdenes de solo lectura), nada que "
+                    "cambie el equipo, porque no está claro si el usuario pidió hacer algo o solo saberlo. Si ya sabes lo que haría falta, díselo y "
+                    "pregúntale si lo hago.")
         log(f"Herramienta: {nombre}")                          # solo el nombre, nunca los datos: para saber qué se usó (caso real de la búsqueda apagada)
         if getattr(self, "reglas_reducidas", False) and self._es_accion(nombre, args):
             log(f"{nombre}: es una acción y van las reglas solo de información; no la ejecuto")
@@ -3029,27 +3039,34 @@ class Asistente(TareaActual, MixinOrganizacion, MixinPantalla, MixinAjustes, Mix
             return msg
         return msg + " " + (T("Tengo {n} cosa más apuntada para después.", n=en_cola) if en_cola == 1 else T("Tengo {n} cosas más apuntadas para después.", n=en_cola))
 
-    def _insistir_solo_con_la_web(self, pregunta):
+    def _limite_al_insistir(self, pregunta):
         """S12: insistir en una pregunta de información no da derecho a mirar el equipo. Una orden, también dicha con cortesía («¿puedes abrir Steam?»), una pregunta con la que ya se
-        cambió algo o «lee esa página» cuando la web bloquea (el código vio el obstáculo y se pidió esa página, sin preguntar) insisten como siempre."""
+        cambió algo o «lee esa página» cuando la web bloquea (el código vio el obstáculo y se pidió esa página, sin preguntar) insisten como siempre.
+        → "web" (solo la web), "mirar" (P9: la IA no dijo si pide hacer algo: solo consultas y órdenes de solo lectura, sea cual sea la forma de la
+        frase) o None (sin límite)."""
         peticion = str(self.pregunta_pura or pregunta)
         if self.obstaculo and not es_pregunta(peticion):
-            return False
+            return None
         if pide_accion(peticion) or orden_de_cortesia(peticion):            # atajo: una orden que la lista reconoce sin duda
-            return False
+            return None
         if self.ejecutor.duda or self.ejecutor.efecto_sin_comprobar or not solo_se_informo(self.acciones_turno, lambda c: H.clasificar(c)[0] == "lectura"):
-            return False
+            return None
         decision = self._pide_hacer(peticion)              # P2: si la lista no la reconoce, lo entiende la IA («Instálame…»)
-        return decision == "saber" or (decision is None and es_pregunta(peticion))      # P8: sin respuesta, la forma de la frase
+        if decision == "saber":
+            return "web"
+        return "mirar" if decision is None else None       # P9: sin respuesta no decide una lista de preguntas: se insiste mirando
+
+    def _insistir_solo_con_la_web(self, pregunta):
+        return self._limite_al_insistir(pregunta) == "web"
 
     def _es_orden(self, peticion):
         """P8: ¿pide HACER algo? La lista de órdenes solo acelera; si no la reconoce, lo entiende la IA (_pide_hacer). Si la IA no contesta (medido el
-        2026-12-10: con Google lento no contestó y «Instálame Thrognicador» se trató como pregunta), decide la forma de la frase: lo que no tiene forma
-        de pregunta es una orden."""
+        2026-12-10: con Google lento no contestó y «Instálame Thrognicador» se trató como pregunta), se insiste igual, pero solo mirando (P9, decidido por
+        el mantenedor: no decide una lista de frases de pregunta)."""
         if pide_accion(peticion) or orden_de_cortesia(peticion):
             return True
         decision = self._pide_hacer(peticion)
-        return decision == "hacer" or (decision is None and not es_pregunta(peticion))
+        return decision != "saber"           # P9: sin respuesta se insiste (solo mirando, ver _limite_al_insistir), no decide la forma de la frase
 
     def _investigo(self):
         """P8: ¿consta que en esta petición se investigó algo? Alguna herramienta (que no sea solo cargar herramientas) que no falló: buscar en la web,
@@ -3129,10 +3146,13 @@ class Asistente(TareaActual, MixinOrganizacion, MixinPantalla, MixinAjustes, Mix
         elif (not obst and not pide and not self.ejecutor.duda and modo != "profundo" and not self.ejecutor.pendientes and not self._investigo()
               and self._es_orden(str(self.pregunta_pura or pregunta))):
             # P8: pidió HACER algo y no consta que se investigara nada (ninguna herramienta, o solo las que fallaron): preguntar no es el atajo
-            obst = (f"el usuario pidió HACER algo («{str(getattr(self, 'pregunta_pura', '') or pregunta)[:150]}») y no consta que hayas investigado nada (ninguna "
+            peticion = str(self.pregunta_pura or pregunta)
+            que = ("pidió HACER algo" if pide_accion(peticion) or orden_de_cortesia(peticion) or self._pide_hacer(peticion) == "hacer"
+                   else "pidió algo")
+            obst = (f"el usuario {que} («{peticion[:150]}») y no consta que hayas investigado nada (ninguna "
                     f"herramienta, o solo las que fallaron). No le preguntes todavía: investiga primero con las herramientas y pregúntale solo si de verdad no "
                     f"lo encuentras; la respuesta fue: «{str(respuesta)[:200]}»")
-            log("Pidió hacer algo y no consta que se investigara nada (lo dicen los hechos): insisto con herramientas antes de preguntar")
+            log(f"{que.capitalize()} y no consta que se investigara nada (lo dicen los hechos): insisto con herramientas antes de preguntar")
         elif (not obst and not pide and not self.ejecutor.duda and modo != "profundo" and not self.ejecutor.pendientes
                 and "?" not in str(respuesta)
                 and sin_efecto(self.acciones_turno, lambda c: H.clasificar(c)[0] == "lectura")[0]
@@ -3186,12 +3206,16 @@ class Asistente(TareaActual, MixinOrganizacion, MixinPantalla, MixinAjustes, Mix
             self._cerrar_receta_interfaz(not self.ejecutor.duda and not pide and not self.insistiendo and not self.ejecutor.pendientes)
             return respuesta, modelo
         self._cerrar_receta_interfaz(False)               # lo apuntado en el primer intento no vale: no se dio por cumplido
-        solo_web = self._insistir_solo_con_la_web(pregunta)
+        limite = self._limite_al_insistir(pregunta)
+        solo_web = limite == "web"
         if solo_web:
             log("Es una pregunta y no se ha cambiado nada: insisto solo con la web")
             self.reintento_solo_web = True
             herramientas = [h for h in herramientas if h.get("name") in SOLO_WEB]
             rapido = rapido or bool(obst)
+        elif limite == "mirar":
+            log("No sé si pide hacer algo (la IA no contestó): insisto solo mirando, sin cambiar nada")
+            self.reintento_solo_mirando = True
         self.pedir_profundo, self.obstaculo = "", ""
         self.insistiendo = True
         self.ejecutor.profundo = True
@@ -3227,6 +3251,9 @@ class Asistente(TareaActual, MixinOrganizacion, MixinPantalla, MixinAjustes, Mix
         elif obst:
             nota = ("\n[SISTEMA: lo que pidió el usuario NO está conseguido: " + obst + ". Lo intentado en esta petición:\n" + ("\n".join(hechas) if hechas else "(nada)")
                     + "\n" + PAUTAS_INSISTIR + "]")
+            if self.reintento_solo_mirando:
+                nota += ("\n[SISTEMA: en este intento solo puedes MIRAR: buscar en la web, herramientas de consulta y órdenes de solo lectura (p. ej. buscar "
+                         "un paquete); nada que cambie el equipo. Con lo que averigües, contesta o propón lo que harías y pregunta si lo haces.]")
         elif pide:
             nota = ("\n[SISTEMA: tú mismo has pedido pensar esta petición a fondo (" + pide + "). Lo que ya se hizo hasta ahora:\n"
                     + ("\n".join(hechas) if hechas else "(nada)") + "\nAhora piénsalo con calma: averigua qué quiere de verdad el usuario, "
@@ -3393,6 +3420,7 @@ class Asistente(TareaActual, MixinOrganizacion, MixinPantalla, MixinAjustes, Mix
         self.fuente_turno, self.fuentes_turno = None, {}       # qué pasó con la fuente en esta petición: lo escribe el código
         self.fuente_cerrada = False                            # tras usar una fuente no se reintenta a fondo ni se pasa de la web
         self.reintento_solo_web = False                        # S12: al insistir en una pregunta solo cabe la web
+        self.reintento_solo_mirando = False                    # P9: si la IA no dijo si pide hacer algo, al insistir solo se mira
         self.guion_herramientas = []
         self.acciones_turno = list(self.acciones_confirmadas)
         self.turno_aceptado = False
