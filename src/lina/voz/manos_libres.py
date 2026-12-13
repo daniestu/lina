@@ -48,7 +48,7 @@ PREDETERMINADOS = {
     "alias": "",                  # otros nombres que también valen, separados por comas
     "prefijos": "oye, escucha, hey, ey, eh, hola, oiga, atiende, despierta, ok, vale, oie, listen, hi, hello, okay",
     "sin_prefijo": "si",          # si: vale decir solo «Lina, …» al principio de la frase
-    "seguimiento": "8",           # segundos tras responderte (solo si lo pediste por manos libres, nunca con el atajo) en los que puedes seguir hablando sin decir el nombre (0 = nunca)
+    "seguimiento": "8",           # V17: segundos para contestar sin el nombre cuando Lina espera tu respuesta (solo por manos libres, nunca con el atajo; 0 = nunca)
     "espera_orden": "6",          # segundos que espera tu orden tras decir solo «Oye Lina»
     "en_juegos": "no",            # si: también escucha mientras juegas
     "sensibilidad": "0.012",      # volumen mínimo para considerar que hablas (más alto = menos sensible)
@@ -911,8 +911,9 @@ class ManosLibres:
         if self.estado_previo in ("hablando", "pensando") and est == "esperando":
             self.silencio_hasta = ahora + 0.6                # la cola del eco del altavoz
             s = self.cfg.numero("seguimiento")
-            # solo si la petición que acaba de contestarse vino del propio manos libres: con el atajo no hay ventana de seguimiento
-            if s > 0 and getattr(self.a, "origen_voz_libre", True):
+            # V17: solo si Lina espera tu respuesta (algo pendiente de tu «sí» o te ha hecho una pregunta de verdad, no «no te he entendido»): lo
+            # decide el asistente por hechos y una consulta corta (espera_respuesta). Con el atajo no hay ventana de seguimiento
+            if s > 0 and getattr(self.a, "origen_voz_libre", True) and getattr(self.a, "espera_respuesta", False):
                 self.seguimiento_hasta = ahora + 0.6 + s
         if est != "esperando" and not getattr(self.a, "origen_voz_libre", True):
             self.seguimiento_hasta = 0.0                     # se está atendiendo algo pedido con el atajo: cualquier ventana anterior se cierra
@@ -1035,7 +1036,7 @@ class ManosLibres:
         """V6, con `bajar_al_oir_voz`: un Silero propio (corte las frases quien las corte) mira cada bloque. Si suena algo y oyes una voz cercana durante
         BAJADA_TRAS_S, el sonido baja al nivel provisional (`bajada_provisional`); al oír el nombre baja del todo (al volumen_al_escuchar); si a
         BAJADA_MIRAR_S Whisper ve que esa voz no empezaba con el nombre, o la voz acaba y no hay nombre en BAJADA_GRACIA_S, vuelve como estaba."""
-        if not self.cfg.si("bajar_al_oir_voz") or self._oido_roto:
+        if not self.cfg.si("bajar_al_oir_voz") or self._oido_roto or pausa_activa() is not None:
             return
         if self._oido is None:
             try:
@@ -1204,6 +1205,12 @@ class ManosLibres:
                 self._provisional = True
                 self._bajar()
 
+    def _atender(self, orden, via):
+        """V17: le pasa la orden al asistente diciéndole cómo llegó: «nombre» (tras «Oye Lina» y el pitido), «nombre_y_orden» (todo en la misma frase) o
+        «seguimiento» (sin decir el nombre). Con las dos últimas, el asistente pregunta antes a la IA si de verdad se dirige a Lina."""
+        self.a.via_manos_libres = via
+        return self.a.atender_manos_libres(orden)
+
     # --- lo que se hace con cada frase ---
     def tratar_frase(self, audio):
         ahora = self.reloj()
@@ -1216,6 +1223,16 @@ class ManosLibres:
             return None
         ahora = self.reloj()
         activada, orden = buscar_activacion(texto, self.cfg)
+        if pausa_activa() is not None:
+            # V17: en pausa no se hace caso a nada. El nombre solo la quita si viene con una orden y la IA ve que va para Lina (lo decide el asistente);
+            # un «Oye Lina» suelto, o una conversación que la nombra, no la quita
+            if not activada or not orden:
+                return None
+            self._para_lina()
+            self._nueva_peticion()
+            self.log(f"Manos libres: me has nombrado durante la pausa con «{orden}»; pregunto si va para mí")
+            self._atender(orden, "en_pausa")
+            return texto
         if activada:
             self._para_lina()
             self.modo = None
@@ -1227,7 +1244,7 @@ class ManosLibres:
                 self._pitar_si_no_pitado()
                 self.silencio_hasta = self.reloj() + 0.35
                 self._anotar_oye("una_frase")
-                self.a.atender_manos_libres(orden)
+                self._atender(orden, "nombre_y_orden")
             else:
                 self.log(f"Manos libres: me has llamado (oído: «{texto}»); espero tu orden")
                 self._pitar_si_no_pitado()
@@ -1243,7 +1260,7 @@ class ManosLibres:
             self._anotar_oye("dos_tiempos" if orden else "sin_orden")
             if orden:
                 self.log(f"Manos libres: orden «{orden}»")
-                self.a.atender_manos_libres(orden)
+                self._atender(orden, "nombre")
             return texto
         if ahora <= self.seguimiento_hasta and self.a.estado == "esperando" and (self.eco_activo or not pc_suena(self.pactl)):
             if self._inventado(texto, audio):
@@ -1254,11 +1271,80 @@ class ManosLibres:
                 self._para_lina()
                 self._nueva_peticion()
                 self.log(f"Manos libres: seguimiento sin nombre «{orden}»")
-                self.a.atender_manos_libres(orden)
+                self._atender(orden, "seguimiento")
             return texto
         if self.cfg.si("registro_ruido"):
             self.log(f"Manos libres: oído pero no va para mí (se tira): «{texto[:40]}{'…' if len(texto) > 40 else ''}»")
         return None
+
+
+# ----------------------------------------------------------------------------------------------------------------------
+# Pausa (V17, 2026-12-13): «no me escuches un rato», entendido por la IA (herramienta pausar_manos_libres) o con  lina manos-libres pausa [MIN]
+# ----------------------------------------------------------------------------------------------------------------------
+ARCHIVO_PAUSA = RUT.ESTADO / "manos_libres_pausa.json"   # {"hasta": segundos de época}: lo escriben la herramienta y el comando, lo lee el manos libres
+PAUSA_MINUTOS = 30
+PAUSA_MAX_MINUTOS = 24 * 60
+
+
+def pausar(minutos=None, archivo=None, ahora=None):
+    """Deja de reaccionar al manos libres durante `minutos` (30 si no se dice; de 1 a 24 h). Mientras dura no hace caso a nada; su nombre con una orden
+    para ella (lo entiende la IA) la quita, y un nombre suelto no. Devuelve los minutos que dura."""
+    import json
+    archivo = Path(archivo or ARCHIVO_PAUSA)
+    try:
+        minutos = int(round(float(minutos))) if minutos not in (None, "") else PAUSA_MINUTOS
+    except (TypeError, ValueError):
+        minutos = PAUSA_MINUTOS
+    minutos = max(1, min(PAUSA_MAX_MINUTOS, minutos if minutos > 0 else PAUSA_MINUTOS))
+    archivo.parent.mkdir(parents=True, exist_ok=True)
+    archivo.write_text(json.dumps({"hasta": (ahora or time.time()) + minutos * 60}), encoding="utf-8")
+    _ultima_mirada[0] = 0.0
+    return minutos
+
+
+def reanudar(archivo=None):
+    """Quita la pausa. True si había una."""
+    archivo = Path(archivo or ARCHIVO_PAUSA)
+    habia = _leer_pausa(archivo) is not None
+    archivo.unlink(missing_ok=True)
+    _ultima_mirada[0] = 0.0
+    return habia
+
+
+_ultima_mirada: list = [0.0, None]       # (cuándo se miró el archivo, lo que dijo): se lee como mucho una vez por segundo
+
+
+def pausa_activa(archivo=None, ahora=None):
+    """Hasta cuándo (segundos de época) está en pausa, o None. Una pausa que ya ha pasado se borra. Sin `archivo` ni `ahora`, se mira el archivo como
+    mucho una vez por segundo (se consulta con cada trozo de audio)."""
+    if archivo is None and ahora is None and time.monotonic() - _ultima_mirada[0] < 1.0:
+        return _ultima_mirada[1]
+    valor = _leer_pausa(archivo, ahora)
+    if archivo is None and ahora is None:
+        _ultima_mirada[:] = [time.monotonic(), valor]
+    return valor
+
+
+def _leer_pausa(archivo=None, ahora=None):
+    import json
+    archivo = Path(archivo or ARCHIVO_PAUSA)
+    try:
+        hasta = float(json.loads(archivo.read_text(encoding="utf-8"))["hasta"])
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+    if hasta <= (ahora or time.time()):
+        archivo.unlink(missing_ok=True)
+        return None
+    return hasta
+
+
+def _cli_pausa(argv):
+    if argv[:1] == ["reanudar"]:
+        print(T("Vuelvo a escucharte por el manos libres.") if reanudar() else T("El manos libres no estaba en pausa."))
+        return 0
+    minutos = pausar(argv[1] if len(argv) > 1 else None)
+    print(T("Manos libres en pausa {m} minutos: no reacciono a nada salvo a mi nombre con una orden para mí. Para volver antes:  lina manos-libres reanudar", m=minutos))
+    return 0
 
 
 # ----------------------------------------------------------------------------------------------------------------------
@@ -1329,5 +1415,7 @@ if __name__ == "__main__":
         sys.exit(configurar_eco(sys.argv[2] if len(sys.argv) > 2 else "instalar"))
     elif len(sys.argv) >= 2 and sys.argv[1] == "nivel":
         _nivel()
+    elif len(sys.argv) >= 2 and sys.argv[1] in ("pausa", "reanudar"):
+        sys.exit(_cli_pausa(sys.argv[1:]))
     else:
         print(__doc__)

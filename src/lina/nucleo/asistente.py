@@ -508,7 +508,7 @@ def escuchar_mandos(al_pulsar, mantener=None):
 
 
 from lina.nucleo.ia import (  # noqa: F401
-    BucleDeHerramienta, Cancelado, NecesitaReglasCompletas, REGLAS_COMPLETAS, juicio_de_respuesta as IA_JUICIO, pide_hacer_ia as IA_PIDE_HACER, enlace_con_lo_dicho_ia as IA_ENLACE, elegir_lo_mas_parecido_ia as IA_PARECIDO, motivo_llamada, recoger_llamadas, recoger_ultima_respuesta, empezar_cuenta_de_llamadas, llamadas_de_la_peticion, DECISIONES_CONFIRMACION, DECISIONES_CUMPLIMIENTO, DECISIONES_INTERRUPCION, ESQUEMA_CONFIRMACION,
+    BucleDeHerramienta, Cancelado, NecesitaReglasCompletas, REGLAS_COMPLETAS, juicio_de_respuesta as IA_JUICIO, pide_hacer_ia as IA_PIDE_HACER, enlace_con_lo_dicho_ia as IA_ENLACE, elegir_lo_mas_parecido_ia as IA_PARECIDO, va_para_lina_ia as IA_VA_PARA_LINA, espera_respuesta_ia as IA_ESPERA, motivo_llamada, recoger_llamadas, recoger_ultima_respuesta, empezar_cuenta_de_llamadas, llamadas_de_la_peticion, DECISIONES_CONFIRMACION, DECISIONES_CUMPLIMIENTO, DECISIONES_INTERRUPCION, ESQUEMA_CONFIRMACION,
     ESQUEMA_CUMPLIMIENTO, ESQUEMA_INTERRUPCION, HERRAMIENTA_BUSCAR, PROMPT_CONFIRMACION, PROMPT_CUMPLIMIENTO, PROMPT_INTERRUPCION,
     PROMPT_RESUMEN_WEB, _PROMESA, _abortar, _comprobar_cancelacion, _dormir, _espera_de_cuota,
     ver_imagen, _gasto_tarea, _id_pausa, _mini_consulta_ia, _mini_consulta_json, comprobar_tema, _pausa_modelo, _post_cancelable, _resumir_trozo, buscar_reserva, buscar_tavily, declaraciones_de_busqueda, hay_busqueda_tavily, hay_reserva, modo_busqueda, reserva_sin_clave,
@@ -575,6 +575,11 @@ class Asistente(TareaActual, MixinOrganizacion, MixinPantalla, MixinAjustes, Mix
     interrumpiendo = False        # ¿estás grabando una frase mientras sigue trabajando en la anterior?
     atenuador = None              # quien baja lo que suena mientras te escucha (se crea la primera vez que hace falta)
     origen_voz_libre = False      # la petición en curso viene del manos libres: NO puede confirmar acciones (solo el atajo)
+    sin_nombre = False            # V17: y además sin decir el nombre (seguimiento, pidiendo algo nuevo): lo que tiene efecto pide el nombre
+    falta_el_nombre = False       # V17: en esta petición se rechazó algo con efecto por no decir el nombre
+    pausa_recien_quitada = False  # V17: el nombre con una orden para Lina acaba de quitar la pausa del manos libres
+    espera_respuesta = False      # V17: lo último que dijo Lina espera tu respuesta: solo entonces se abre la ventana de seguimiento sin nombre
+    via_manos_libres = "nombre"   # V17: cómo llegó la última orden del manos libres (nombre, nombre_y_orden o seguimiento); lo pone el manos libres
     origen_texto = False          # la petición en curso viene de «lina di»: como el atajo, pero NO confirma acciones ni sube el tope de gasto
     canal_salida = None           # con «lina di»: a dónde va lo que diría (la terminal); None = solo la voz
     canal_voz = False             # con «lina di --voz»: además lo dice en voz alta
@@ -1025,13 +1030,75 @@ class Asistente(TareaActual, MixinOrganizacion, MixinPantalla, MixinAjustes, Mix
             else:
                 log(f"Manos libres: ahora estoy «{self.estado}», no atiendo «{texto}»")
                 return False
+        via, self.via_manos_libres = self.via_manos_libres, "nombre"
         if nueva:
             self.origen_voz_libre = True                   # una petición NUEVA por manos libres (si solo interrumpe, la tarea en curso conserva el suyo)
+            self.espera_respuesta = False                  # V17: la ventana de seguimiento se decide de nuevo al acabar esta
             self._preparar_contexto()
-            threading.Thread(target=self._tarea, args=(self._atender, texto, inicio, None, "", 0, ORIGEN_VOZ_LIBRE), daemon=True).start()
+            if via in ("seguimiento", "nombre_y_orden", "en_pausa"):
+                threading.Thread(target=self._tarea, args=(self._atender_si_va_para_mi, texto, inicio, via), daemon=True).start()
+            else:
+                threading.Thread(target=self._tarea, args=(self._atender, texto, inicio, None, "", 0, ORIGEN_VOZ_LIBRE), daemon=True).start()
         else:
             threading.Thread(target=self._interrupcion_con_texto, args=(texto, inicio, False, ORIGEN_VOZ_LIBRE), daemon=True).start()
         return True
+
+    def _lo_ultimo_de_lina(self):
+        for h in reversed(getattr(self, "historial", None) or []):
+            if h.get("rol") == "model":
+                return str(h.get("texto") or "")
+        return ""
+
+    def _atender_si_va_para_mi(self, texto, inicio, via):
+        """V17 (caso real del 2026-12-13): lo que el manos libres oye sin el nombre (seguimiento), con el nombre y la orden en la misma frase, o con el
+        nombre durante la pausa, antes de atenderlo pasa por una consulta corta: ¿se dirige a Lina o es una conversación entre personas? Lo entiende la
+        IA con la frase y lo último que dijo Lina, no una lista. La consulta va con el respaldo de claves de siempre (si la gratuita va lenta, la de pago
+        delante) y prueba la otra clave antes de rendirse. Si es conversación, no se entiende o la IA no contesta: silencio y una línea en el registro.
+        Una orden que el código ya reconoce sin duda (órdenes directas) no espera a la consulta, salvo en la pausa. En la pausa, si va para Lina, la
+        pausa se quita. Sin el nombre, contestar a lo que Lina preguntó va como siempre; pedir algo nuevo va con menos poderes (ORIGEN_SIN_NOMBRE)."""
+        directa = DIR.entender(texto) if via != "en_pausa" and AJ.actuales(log=lambda m: None).get("directas", "activo") else None
+        decision: str | None
+        if via == "nombre_y_orden" and directa:
+            decision = "pide"
+        elif via == "seguimiento" and directa and directa[0] in CONTROL_SIN_NOMBRE:
+            decision = "pide"                                       # «baja el volumen»: control básico, sin preguntar
+        else:
+            try:
+                r = self._con_claves("mini", IA_VA_PARA_LINA, texto, self._lo_ultimo_de_lina())      # sin tope de tiempo: prueba la otra clave
+            except Exception as e:
+                log(f"Manos libres: no he podido preguntar si va para mí ({e!r})")
+                r = None
+            decision = r["decision"] if r else None
+        log(f"Manos libres: ¿va para mí? (lo entiende la IA): {decision or 'sin respuesta'}")
+        if decision not in ("responde", "pide"):
+            motivo = "no he podido saber si va para mí" if decision is None else "no va para mí"
+            log(f"Manos libres: {motivo}; me quedo callada{' y sigo en pausa' if via == 'en_pausa' else ''} («{texto[:60]}»)")
+            return
+        if via == "en_pausa" and ML:
+            ML.reanudar()
+            self.pausa_recien_quitada = True
+            log("Manos libres: me has llamado con una orden para mí durante la pausa; la quito")
+        origen = ORIGEN_SIN_NOMBRE if via == "seguimiento" and decision == "pide" else ORIGEN_VOZ_LIBRE
+        self._atender(texto, inicio, None, "", 0, origen)
+
+    def _espera_respuesta(self, n_historial):
+        """V17: ¿lo que acaba de decir Lina espera tu respuesta? Hechos primero: algo pendiente de tu «sí» → sí; sin una pregunta en lo dicho → no (el
+        «?» solo acelera: sin él no puede ser una pregunta). Si hay pregunta, lo entiende la IA: una pregunta de verdad sí; «no te he entendido» o una
+        pregunta de cortesía, no. Sin respuesta de la IA, no."""
+        if self.ejecutor.pendientes:
+            return True
+        nuevas = [h for h in (getattr(self, "historial", None) or [])[n_historial:] if h.get("rol") == "model"]
+        texto = str(nuevas[-1].get("texto") or "") if nuevas else ""
+        if "?" not in texto:
+            return False
+        try:
+            r = self._con_claves("mini", IA_ESPERA, texto, presupuesto=PRESUPUESTO_JUICIO_SEG)
+        except Exception as e:
+            log(f"Manos libres: no he podido preguntar si espera respuesta ({e!r})")
+            return False
+        decision = r["decision"] if r else None
+        log(f"Manos libres: ¿espero tu respuesta? (lo entiende la IA): {decision or 'sin respuesta'}")
+        return decision == "pregunta"
 
     def _gestionar_manos_libres(self, orden):
         """Órdenes sobre el propio manos libres (activar, desactivar, cambiar el nombre...). Devuelve lo que se dice."""
@@ -1114,10 +1181,14 @@ class Asistente(TareaActual, MixinOrganizacion, MixinPantalla, MixinAjustes, Mix
         self.fin_tarea.clear()
         cancelada = False
         AVB.descartar()
+        self.espera_respuesta = False
+        n_historial = len(getattr(self, "historial", None) or [])
         try:
             funcion(*args)
             self._dar_avisos_de_gasto()
             self._dar_avisos_de_busqueda()
+            if self.origen_voz_libre:                          # V17: solo entonces puede abrirse la ventana de seguimiento
+                self.espera_respuesta = self._espera_respuesta(n_historial)
         except Cancelado:
             cancelada = True
             self._cancelada()
@@ -1167,7 +1238,9 @@ class Asistente(TareaActual, MixinOrganizacion, MixinPantalla, MixinAjustes, Mix
         REG.tapar(pregunta)
         self._n_peticion = self._n_peticion + 1        # los avisos de espera de esta petición caducan cuando se dice su respuesta
         origen = _origen_valido(origen)                                  # el de ESTA petición; sin origen, el restrictivo
-        self.origen_voz_libre = origen == ORIGEN_VOZ_LIBRE
+        self.origen_voz_libre = origen in (ORIGEN_VOZ_LIBRE, ORIGEN_SIN_NOMBRE)
+        self.sin_nombre = origen == ORIGEN_SIN_NOMBRE                      # V17: lo que tiene efecto pide el nombre
+        self.falta_el_nombre = False                                      # V17: y se rechazó algo por eso en esta petición
         self.origen_texto = origen == ORIGEN_TEXTO
         self.ejecutor.origen = origen                                    # para retomarla con el mismo si pasa a segundo plano
         crono = crono or TIE.Cronometro()
@@ -1240,12 +1313,12 @@ class Asistente(TareaActual, MixinOrganizacion, MixinPantalla, MixinAjustes, Mix
         if directa:
             self._cerrar_directa(pregunta, directa[0], directa[1], inicio, crono)
             return
-        puesto = self._intentar_contenido(pregunta, crono) if not profundidad else None
+        puesto = self._intentar_contenido(pregunta, crono) if not profundidad and not self.sin_nombre else None
         if puesto:                                              # «ponme el partido…»: el código encontró su página y la ha abierto, sin IA
             self._cerrar_directa(pregunta, puesto[0], puesto[1], inicio, crono)
             return
         self._nota_pasos = ""
-        if not profundidad and not self._hay_recuerdos_pertinentes(pregunta):   # fase 12b: algo que ya se cumplió antes con unos pasos que funcionaron se repite sin IA
+        if not profundidad and not self.sin_nombre and not self._hay_recuerdos_pertinentes(pregunta):   # fase 12b: algo que ya se cumplió antes con unos pasos que funcionaron se repite sin IA
             repetida = self._intentar_receta_pasos(pregunta, crono)
             if repetida:
                 self._cerrar_directa(pregunta, repetida[0], repetida[1], inicio, crono)
@@ -1390,6 +1463,9 @@ class Asistente(TareaActual, MixinOrganizacion, MixinPantalla, MixinAjustes, Mix
             if not orden:
                 return None
             ident, datos = orden
+            if getattr(self, "sin_nombre", False) and ident not in CONTROL_SIN_NOMBRE:
+                log(f"Directa [{ident}]: dicho sin el nombre; solo el control básico va sin él")
+                return None
             if ident != "abrir_app" and self._hay_recuerdos_pertinentes(pregunta):
                 log(f"Directa [{ident}]: hay algo que me pediste recordar que viene al caso; lo decide la IA con eso delante")
                 return None                                       # (abrir un programa ya lo tiene en cuenta al elegir cuál)
@@ -2117,6 +2193,13 @@ class Asistente(TareaActual, MixinOrganizacion, MixinPantalla, MixinAjustes, Mix
         if (self.fuente_cerrada or self.reintento_solo_web) and nombre not in SOLO_WEB:
             log(f"{nombre} rechazada: en esta parte de la petición solo cabe la web")
             return "Aquí no hace falta nada más: responde ya con lo que tienes, sin más herramientas."
+        if (getattr(self, "sin_nombre", False) and nombre not in HERRAMIENTAS_DE_INFORMAR and nombre not in PERMITIDAS_SIN_NOMBRE
+                and self._es_accion(nombre, args)):
+            log(f"{nombre} no ejecutada: dicho sin el nombre (manos libres sin «Oye …»)")
+            self.falta_el_nombre = True
+            return ("NO EJECUTADO: el usuario lo ha dicho sin tu nombre (manos libres, sin «Oye …»), y sin el nombre solo se contesta, se responde a lo "
+                    "que preguntaste o se controla lo básico (pausar, volumen). Lo que tiene efecto solo se hace si lo pide diciendo tu nombre: díselo en "
+                    "una frase. No lo intentes de otra forma.")
         if self.reintento_solo_mirando and nombre not in HERRAMIENTAS_DE_INFORMAR and self._es_accion(nombre, args):
             log(f"{nombre} no ejecutada: al insistir sin saber si pide hacer algo solo se mira")
             return ("NO EJECUTADO: en este intento solo puedes MIRAR (buscar en la web, herramientas de consulta y órdenes de solo lectura), nada que "
@@ -2487,6 +2570,21 @@ class Asistente(TareaActual, MixinOrganizacion, MixinPantalla, MixinAjustes, Mix
         log(f"Sobre mí: paso a la IA lo que consta{' (sección «' + seccion + '»)' if seccion else ''}")
         return AUTO.sobre_mi(seccion, any(d["name"] == "buscar_web" for d in declaraciones_de_busqueda()))
 
+    def _h_pausar_manos_libres(self, nombre, args):
+        """V17: «no me escuches un rato», «vuelve a escucharme»: lo entiende la IA. La pausa la guarda el manos libres en disco (la misma que
+        `lina manos-libres pausa`); mientras dura no reacciona a nada salvo a su nombre con una orden para ella."""
+        if not ML:
+            return "El manos libres no está instalado: no hay nada que pausar. Díselo en una frase."
+        if str((args or {}).get("accion") or "pausar") == "reanudar":
+            habia = ML.reanudar() or self.pausa_recien_quitada         # (la acaba de quitar el nombre con esta misma orden)
+            self.pausa_recien_quitada = False
+            log(f"Manos libres: {'quito la pausa' if habia else 'no estaba en pausa'} (lo pidió el usuario)")
+            return "Hecho: vuelves a escucharle por el manos libres." if habia else "El manos libres no estaba en pausa. Díselo en una frase."
+        minutos = ML.pausar((args or {}).get("minutos"))
+        log(f"Manos libres: en pausa {minutos} min (lo pidió el usuario)")
+        return (f"Hecho: el manos libres queda en pausa {minutos} minutos; no reaccionas a nada salvo a tu nombre con una orden para ti, que la quita. Díselo en una frase "
+                f"corta («Vale, no te escucho durante {minutos} minutos; di mi nombre si me necesitas»).")
+
     def _h_mis_ajustes(self, nombre, args):
         return self._mis_ajustes(args)
 
@@ -2534,7 +2632,7 @@ class Asistente(TareaActual, MixinOrganizacion, MixinPantalla, MixinAjustes, Mix
         "guardar_receta_interfaz": _h_guardar_receta_interfaz, "ver_pantalla": _h_ver_pantalla, "modo_privado": _h_modo_privado,
         **dict.fromkeys(("ventanas", "procesos", "servicios", "red", "energia", "pantalla", "audio", "kde_dbus", "gpu"), _h_sistema),
         "mangohud": _h_mangohud, **dict.fromkeys(("proton", "opciones_lanzamiento"), _h_steam), "ver_juegos": _h_ver_juegos, "abrir_app": _h_abrir_app,
-        "ver_gasto": _h_ver_gasto, "mis_ajustes": _h_mis_ajustes, "sobre_mi": _h_sobre_mi, "empezar_de_cero": _h_empezar_de_cero, "pensar_a_fondo": _h_pensar_a_fondo,
+        "ver_gasto": _h_ver_gasto, "mis_ajustes": _h_mis_ajustes, "pausar_manos_libres": _h_pausar_manos_libres, "sobre_mi": _h_sobre_mi, "empezar_de_cero": _h_empezar_de_cero, "pensar_a_fondo": _h_pensar_a_fondo,
         "alias_de_voz": _h_alias_de_voz, "ver_diario": _h_ver_diario, "deshacer_cambio": _h_deshacer_cambio,
     }
 
@@ -2658,6 +2756,11 @@ class Asistente(TareaActual, MixinOrganizacion, MixinPantalla, MixinAjustes, Mix
 
     def asegurar_honestidad_final(self, texto):
         """Última red: lo que el código sabe y la respuesta no reconoce se añade o se sustituye. No se confía en que la IA lo diga."""
+        if getattr(self, "falta_el_nombre", False):
+            # V17: algo con efecto pedido sin el nombre no se hizo por eso (un hecho: la herramienta lo rechazó). Una frase breve, sin sonar a fallo
+            nombre = (self.manos_libres.cfg.nombre if getattr(self, "manos_libres", None) else "") or "Lina"
+            log("Pedido sin el nombre y con efecto: pido el nombre en vez de contestar")
+            return T("Para eso, dímelo con mi nombre: «Oye {nombre}, …».", nombre=nombre.capitalize())
         texto = self._atribucion_real(self._sin_negar_internet(self._avisar_fuente_sin_anadir(self._aclarar_fuente(self._honestidad_de_lo_hecho(texto)))))
         texto = self._con_lo_que_trae_el_aur(texto)
         texto = self._no_contradice_lo_comprobado(texto)
@@ -3132,7 +3235,9 @@ class Asistente(TareaActual, MixinOrganizacion, MixinPantalla, MixinAjustes, Mix
     def _insistir_si_hace_falta(self, respuesta, modelo, modo, pregunta, imagen, herramientas, sistema):
         """Si el intento rápido terminó SIN poder comprobar el último cambio (⚠, ✘ o error), no se da por bueno: se vuelve a
         intentar una vez con el razonamiento a fondo y topes más amplios, contándole lo ya hecho. Devuelve (respuesta, modelo)."""
-        if self.fuente_cerrada:        # una pregunta con fuente: «no he podido» es la respuesta, no un fracaso que arreglar a fondo
+        if self.fuente_cerrada or getattr(self, "falta_el_nombre", False):
+            # una pregunta con fuente: «no he podido» es la respuesta, no un fracaso que arreglar a fondo. V17: y lo que se pidió sin el nombre y tiene
+            # efecto no se insiste: se pide el nombre (lo dice el código en asegurar_honestidad_final)
             self.pedir_profundo, self.obstaculo = "", ""
             self._cerrar_receta_interfaz(False)
             return respuesta, modelo
@@ -3727,11 +3832,14 @@ class Asistente(TareaActual, MixinOrganizacion, MixinPantalla, MixinAjustes, Mix
 
 
 ORIGEN_ATAJO, ORIGEN_VOZ_LIBRE, ORIGEN_TEXTO = "atajo", "voz_libre", "texto"
+ORIGEN_SIN_NOMBRE = "sin_nombre"      # V17: manos libres sin decir el nombre (seguimiento) y pidiendo algo nuevo: menos poderes que con el nombre
+CONTROL_SIN_NOMBRE = {"volumen", "silencio", "reproduccion"}            # V17: las órdenes directas que valen sin el nombre (control básico)
+PERMITIDAS_SIN_NOMBRE = {"parar", "audio", "pausar_manos_libres"}       # V17: herramientas con efecto que valen sin el nombre (control básico)
 
 
 def _origen_valido(origen):
     """El origen de una petición: «atajo», «texto» (lina di) o, cualquier otra cosa, manos libres (lo restrictivo)."""
-    return origen if origen in (ORIGEN_ATAJO, ORIGEN_TEXTO) else ORIGEN_VOZ_LIBRE
+    return origen if origen in (ORIGEN_ATAJO, ORIGEN_TEXTO, ORIGEN_SIN_NOMBRE) else ORIGEN_VOZ_LIBRE
 
 
 _residente: list[PIPER_RES.PiperResidente] = []

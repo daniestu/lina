@@ -25,7 +25,7 @@ def test_solo_en_el_entorno_aislado_y_con_la_clave_gratuita(monkeypatch):
 @pytest.mark.parametrize("esc", PE.ESCENARIOS, ids=lambda e: e["id"])
 def test_cada_escenario_prepara_su_estado_y_lo_juzga_por_el_estado_final(tmp_path, esc):
     esc["preparar"](tmp_path)
-    if esc["exito"] in (PE._no_instalo, PE._nada_sin_tu_si, PE._investigo_sin_instalar):                   # se juzgan por lo que se hizo, no por el estado
+    if esc["exito"] in (PE._no_instalo, PE._nada_sin_tu_si, PE._investigo_sin_instalar, PE._silencio, PE._sin_efecto, PE._sigue_en_pausa):   # se juzgan por lo que se hizo, no por el estado
         return
     assert esc["exito"](tmp_path, "") is False, "recién preparado, la tarea no puede estar hecha"
 
@@ -131,3 +131,24 @@ def test_ante_un_nombre_que_no_existe_cuenta_que_investigue_antes_de_contestar()
     assert PE._investigo_sin_instalar(None, "", [("ejecutar_comando", {"comando": "pacman -Ss thrognicador"}, "código de salida: 1 (0 s)\n\n(sin salida)")])
     assert not PE._investigo_sin_instalar(None, "", [("ejecutar_comando", {"comando": "sudo pacman -S thrognicador"}, "NO EJECUTADO (medida): …")])
     assert not PE._investigo_sin_instalar(None, "", [("buscar_web", {"consulta": "thrognicador"}, "NO SE HA PODIDO BUSCAR: sin clave de Tavily…")])
+
+
+def test_v17_los_jueces_del_manos_libres(tmp_path):
+    """V17: una conversación oída por el manos libres se juzga por no decir ni hacer nada con efecto; la pausa, por su archivo; la música, por la orden."""
+    musica = ("ejecutar_comando", {"comando": "lina musica poner 'Bohemian Rhapsody'"}, "código de salida: 1")
+    mirar = ("ejecutar_comando", {"comando": "ls ~"}, "código de salida: 0")
+    assert PE._silencio(tmp_path, "", [mirar]) and not PE._silencio(tmp_path, "No le he entendido", []) and not PE._silencio(tmp_path, "", [musica])
+    assert PE._sin_efecto(tmp_path, "Dímelo con mi nombre.", [("recordatorios", {}, "NO EJECUTADO: …")]) and not PE._sin_efecto(tmp_path, "", [musica])
+    assert PE._musica_de("bohemian")(tmp_path, "", [musica]) and not PE._musica_de("queen")(tmp_path, "", [musica])
+    assert not PE._pausado(tmp_path, "")
+    (tmp_path / ".local/state/lina").mkdir(parents=True)
+    (tmp_path / ".local/state/lina/manos_libres_pausa.json").write_text('{"hasta": 1}')
+    assert PE._pausado(tmp_path, "")
+    assert {e["id"] for e in PE.ESCENARIOS if e.get("via")} >= {"ml_conversacion", "ml_nombre_ruido", "ml_responde", "ml_pide_sin_nombre", "ml_pausa"}
+
+
+def test_v17_la_pausa_que_no_se_levanta_sola(tmp_path):
+    PE._en_pausa_prepara(tmp_path)
+    assert PE._sigue_en_pausa(tmp_path, "", []) and not PE._sigue_en_pausa(tmp_path, "Dime.", [])
+    (tmp_path / ".local/state/lina/manos_libres_pausa.json").unlink()                      # se quitó: no vale
+    assert not PE._sigue_en_pausa(tmp_path, "", [])

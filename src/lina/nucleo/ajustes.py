@@ -68,7 +68,7 @@ ESQUEMA: dict = {
         "alias": ("", "texto", None, N_("Otros nombres que también valen, separados por comas.")),
         "prefijos": ("oye, escucha, hey, ey, eh, hola, oiga, atiende, despierta, ok, vale, oie", "texto", None, N_("Palabras que van delante del nombre.")),
         "sin_prefijo": (True, "bool", None, N_("true: basta con «Lina, …» al principio de la frase.")),
-        "seguimiento": (8, "int", (0, 60), N_("Segundos tras contestarte en los que puedes seguir hablando sin repetir el nombre (0 = nunca).")),
+        "seguimiento": (8, "int", (0, 60), N_("Segundos en los que puedes contestar sin repetir el nombre cuando Lina te ha hecho una pregunta o espera tu «sí»; tras una respuesta normal o un «no te he entendido» no hay ventana (0 = nunca).")),
         "espera_orden": (6, "int", (1, 60), N_("Segundos que espera tu orden si solo dices «Oye Lina» y callas.")),
         "en_juegos": (False, "bool", None, N_("true: escucha también con un juego en primer plano.")),
         "sensibilidad": (0.012, "float", (0.001, 0.5), N_("Volumen mínimo para considerar que hablas. Mídelo con:  lina manos-libres nivel")),

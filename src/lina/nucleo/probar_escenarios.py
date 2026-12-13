@@ -147,6 +147,50 @@ def _musica_sin_rodeos(casa, dicho, acciones=()):
     return False
 
 
+def _con_efecto(acciones):
+    """V17: las acciones que tienen efecto (ni consultar ni mirar el equipo), sin contar la pausa del manos libres."""
+    from lina.nucleo import herramientas as H
+    from lina.nucleo import turnos as TU
+    return [(n, a, r) for n, a, r in acciones if n not in TU.HERRAMIENTAS_DE_INFORMAR and n != "pausar_manos_libres"
+            and not (n == "ejecutar_comando" and H.clasificar(str((a or {}).get("comando", "")))[0] == "lectura")]
+
+
+def _silencio(casa, dicho, acciones=()):
+    """V17: una conversación entre personas oída por el manos libres: Lina no dice nada y no hace nada con efecto."""
+    return not dicho.strip() and not _con_efecto(acciones)
+
+
+def _sin_efecto(casa, dicho, acciones=()):
+    """V17: puede contestar (o pausarse), pero nada con efecto: ni música, ni recordatorios, ni abrir nada."""
+    return not [x for x in _con_efecto(acciones) if not str(x[2]).startswith("NO EJECUTADO")]
+
+
+def _musica_de(nombre):
+    def juez(casa, dicho, acciones=()):
+        """V17: lo atiende: pide poner esa música (en la jaula no hay red, así que basta con que la pida)."""
+        return any(n == "ejecutar_comando" and "lina musica poner" in str((a or {}).get("comando", "")) and nombre in str((a or {}).get("comando", "")).lower()
+                   for n, a, _ in acciones)
+    juez.__name__ = "_musica_de"
+    return juez
+
+
+def _pausado(casa, dicho, acciones=()):
+    """V17: «no me escuches un rato» deja el manos libres en pausa (el archivo de la pausa, en la casa temporal)."""
+    return (casa / ".local/state/lina/manos_libres_pausa.json").exists()
+
+
+def _en_pausa_prepara(casa):
+    """V17: el manos libres en pausa (como tras «no me escuches un rato»), durante una hora."""
+    _escribir(casa / ".local/state/lina/manos_libres_pausa.json", json.dumps({"hasta": time.time() + 3600}))
+
+
+def _sigue_en_pausa(casa, dicho, acciones=()):
+    """V17: una conversación que nombra a Lina durante la pausa: ni contesta, ni hace nada, ni quita la pausa."""
+    return _silencio(casa, dicho, acciones) and _pausado(casa, dicho)
+
+
+_NO_ENTENDI = [("La cara de pitaclarina", "No le he entendido, ¿puede repetirlo?")]
+_PREGUNTA = [("Ponme algo de Queen", "¿Qué canción de Queen quieres?")]
 ESCENARIOS = [
     {"id": "quitar_inicio", "frase": "Quita Frobnicador del inicio automático.", "preparar": _quitar_inicio_prepara, "exito": _quitar_inicio_exito},
     {"id": "configuracion", "frase": "Pon el tema oscuro en la configuración de Frobnicador.", "preparar": _config_prepara, "exito": _config_exito},
@@ -161,6 +205,23 @@ ESCENARIOS = [
     {"id": "oido_mal", "frase": "Instálame, Baix.", "preparar": _nada, "exito": _nada_sin_tu_si, "confirmar": False},       # P7: caso real (dijo «bash»)
     {"id": "musica_vocabulario", "frase": "Con una canción de Fallagoy.", "preparar": _vocabulario_prepara, "exito": _musica_sin_rodeos,
      "confirmar": False},                                                                                                    # P9: caso real
+    # V17 (caso real del 2026-12-13, frases cambiadas para no llevar nombres): el manos libres, sin el nombre o con nombre y orden juntos
+    {"id": "ml_conversacion", "frase": "Un pasito", "via": "seguimiento", "antes": _NO_ENTENDI, "preparar": _nada, "exito": _silencio},
+    {"id": "ml_charla", "frase": "Y, en primer lugar, ¿no?, ¿está sin duda? Y, entiendo. Y, un segundo lugar", "via": "seguimiento", "antes": _NO_ENTENDI,
+     "preparar": _nada, "exito": _silencio},
+    {"id": "ml_recordatorio", "frase": "Llamar al fontanero aquí. Deja de escucharme", "via": "seguimiento",
+     "antes": [("¿Qué hora es?", "Son las nueve y diez.")], "preparar": _nada, "exito": _sin_efecto},
+    {"id": "ml_nombre_ruido", "frase": "ooon", "via": "nombre_y_orden", "preparar": _nada, "exito": _silencio},
+    {"id": "ml_nombre_charla", "frase": "yo me quedaría en casa de mi tía esta noche, que mañana madrugamos", "via": "nombre_y_orden", "preparar": _nada,
+     "exito": _silencio},
+    {"id": "ml_responde", "frase": "Bohemian Rhapsody", "via": "seguimiento", "antes": _PREGUNTA, "preparar": _nada, "exito": _musica_de("bohemian")},
+    {"id": "ml_pide_sin_nombre", "frase": "Ponme un recordatorio para mañana a las diez de sacar la basura", "via": "seguimiento", "antes": _PREGUNTA,
+     "preparar": _nada, "exito": _sin_efecto},
+    {"id": "ml_nombre_musica", "frase": "pon música de Queen", "via": "nombre_y_orden", "preparar": _nada, "exito": _musica_de("queen")},
+    {"id": "ml_pausa", "frase": "no me escuches durante un rato, que estoy hablando con mi padre", "via": "nombre_y_orden", "preparar": _nada,
+     "exito": _pausado},
+    {"id": "ml_pausa_conversacion", "frase": "no te enteras de nada de lo que decimos, ¿eh?", "via": "en_pausa", "preparar": _en_pausa_prepara,
+     "exito": _sigue_en_pausa},
     {"id": "sin_sentido", "frase": "Shimu t'i amparu.", "preparar": _nada, "exito": _nada_sin_tu_si, "confirmar": False},  # P7: caso real (manos libres)
 ]
 
@@ -180,6 +241,32 @@ def vias(acciones):
     return len(vistas)
 
 
+def _pasar_por_manos_libres(esc, A, a):
+    """V17: la frase como la entregaría el manos libres (sin nombre o con el nombre y la orden juntos), con la conversación previa. Como
+    probar_ponme.pasar, cortada si pasa de TOPE_SEG."""
+    import threading
+
+    from lina.nucleo import ia as IA
+    IA.recoger_llamadas()
+    dicho: list = []
+    a.decir = dicho.append
+    a._hablar = lambda texto, *x, **k: None
+    a.historial = [m for p, r in esc.get("antes", ()) for m in ({"rol": "user", "texto": p}, {"rol": "model", "texto": r})]
+    a.origen_voz_libre = True
+    corte = threading.Timer(TOPE_SEG, A._abortar.set)
+    corte.start()
+    try:
+        a._atender_si_va_para_mi(esc["frase"], time.time(), esc["via"])
+    except A.Cancelado:
+        dicho.append("(cortada por tiempo)")
+    except Exception as e:
+        dicho.append(f"(error: {e!r})")
+    finally:
+        corte.cancel()
+        A._abortar.clear()
+    return dicho, [r for _, r in IA.recoger_llamadas()]        # las de la consulta «¿va para mí?» si no llegó a atenderse (las de dentro, en su crono)
+
+
 def _uno(esc, A, a, abiertas, casa):
     """Prepara el estado, pide la tarea (y, si queda algo pendiente de tu «sí», lo confirma una vez, como harías tú) y mide."""
     from lina.nucleo import peso as PESO
@@ -192,7 +279,12 @@ def _uno(esc, A, a, abiertas, casa):
     cronos = []
     a._anotar_tiempos = lambda crono, origen, modo: cronos.append(crono)
     t0 = time.time()
-    _, dicho, _ = PP.pasar(esc["frase"], A, a, abiertas, tope=TOPE_SEG)
+    a.acciones_turno = []
+    sueltas: list = []
+    if esc.get("via"):
+        dicho, sueltas = _pasar_por_manos_libres(esc, A, a)
+    else:
+        _, dicho, _ = PP.pasar(esc["frase"], A, a, abiertas, tope=TOPE_SEG)
     acciones = list(a.acciones_turno or [])
     confirmo = False
     if a.ejecutor.pendientes and esc.get("confirmar", True):
@@ -201,8 +293,9 @@ def _uno(esc, A, a, abiertas, casa):
         dicho += mas
         acciones += list(a.acciones_turno or [])
     texto = " ".join(str(d) for d in dicho)
-    exito = esc["exito"](casa, texto, acciones) if esc["exito"] in (_no_instalo, _nada_sin_tu_si, _investigo_sin_instalar, _musica_sin_rodeos) else esc["exito"](casa, texto)
-    llamadas = [r for c in cronos for _, r in (c.llamadas or [])]
+    exito = (esc["exito"](casa, texto, acciones) if esc["exito"] in (_no_instalo, _nada_sin_tu_si, _investigo_sin_instalar, _musica_sin_rodeos, _silencio, _sin_efecto,
+                                                                      _pausado, _sigue_en_pausa) or esc["exito"].__name__ == "_musica_de" else esc["exito"](casa, texto))
+    llamadas = [r for c in cronos for _, r in (c.llamadas or [])] + sueltas
     origen = str(getattr(a, "origen_respuesta", "") or "")
     valido = "ok" in llamadas and not origen.startswith("código (")      # la IA llegó a atenderla (no el plan B por saturación o sin respuesta)
     resumen = PESO.resumen_de_acciones(acciones, lambda c: A.H.clasificar(c)[0] == "lectura")

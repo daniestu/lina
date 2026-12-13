@@ -159,6 +159,12 @@ DECLARACIONES: list[dict] = [
                      "de llamarla, contesta solo con una frase corta. Si lo que quieres es COMPROBAR un valor concreto tras un cambio, usa mejor "
                      "mirar_pantalla."),
      "parameters": {"type": "object", "properties": {}}},
+    {"name": "pausar_manos_libres",
+     "description": ("Pausa el manos libres (deja de reaccionar a lo que oye; tu nombre con una orden para ti la quita) o lo reanuda. Úsala cuando el "
+                     "usuario te pida que no le escuches un rato o que vuelvas a escucharle, lo diga como lo diga."),
+     "parameters": {"type": "object", "properties": {"accion": {"type": "string", "enum": ["pausar", "reanudar"]},
+                                                     "minutos": {"type": "integer", "description": "Pausar: cuántos minutos, si lo dice (si no, 30)."}},
+                    "required": ["accion"]}},
     {"name": "sobre_mi",
      "description": ("Lo que consta sobre ti (Lina): qué puedes hacer, cómo funcionas, tus modos y tu privacidad. Llámala antes de contestar cualquier "
                      "pregunta sobre ti, la diga como la diga, y responde solo con lo que devuelva; si no consta, di que no lo sabes. Sin cargar más "

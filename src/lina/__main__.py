@@ -37,7 +37,7 @@ AYUDA = N_("""Lina {version}: asistente de voz para el escritorio Linux.
   lina probar-busqueda [gratis|tavily|pago] [N]   20 preguntas típicas con la Lina de un usuario nuevo: ¿responde con fuente? (con tavily o pago, el 90 % de las válidas)
   lina probar-entorno                  comprueba, sin IA, que el entorno aislado donde corren todas las medidas no toca nada tuyo
   lina tiempos [días|escucha|ia]   en qué fase se va el tiempo de tus peticiones de los últimos días, 14 si no dices (solo números, nada de lo que dices); «escucha»: cómo termina el atajo de escucharte; «ia»: tokens y caché de la IA
-  lina manos-libres ORDEN    probar "frase" · eco · nivel   (ajustes del manos libres)
+  lina manos-libres ORDEN    probar "frase" · eco · nivel · pausa [MIN] · reanudar   (ajustes del manos libres; la pausa son 30 min si no dices, y tu nombre con una orden la quita)
   lina indicador probar      enseña el resplandor de escucha
   lina interfaz ORDEN        diagnostico · preparar · estado   (control de programas con la pantalla)
   lina sistema               qué distribución, gestor de paquetes y escritorio detecta

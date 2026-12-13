@@ -201,6 +201,7 @@ class Atenuador:
         with self.cerrojo:
             if not self.pendientes:
                 return False
+            antes = json.dumps(self.pendientes, sort_keys=True)
             limite = time.time() - PENDIENTE_HORAS * 3600
             for app in [a for a, d in self.pendientes.items() if float(d.get("desde") or 0) < limite]:
                 self.pendientes.pop(app, None)
@@ -220,7 +221,8 @@ class Atenuador:
                         self.log(f"Sonido: {app} ha vuelto a sonar con el volumen bajado; lo pongo {p['volumen']} % → {d['original']} % (comprobado)")
                 if not bajos or all(_cerca(p["volumen"], d["original"]) for p in (self._lista(parados=True) or []) if p["app"] == app):
                     self.pendientes.pop(app, None)
-            self._apuntar()
+            if json.dumps(self.pendientes, sort_keys=True) != antes:     # V17: solo si algo cambió (antes se reescribía el archivo cada 1,5 s)
+                self._apuntar()
             return bool(self.pendientes)
 
     def arreglar_propios(self):

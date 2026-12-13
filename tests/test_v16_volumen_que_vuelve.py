@@ -168,3 +168,19 @@ def test_el_asistente_usa_un_solo_atenuador_para_bajar_subir_y_recuperar():
     from pathlib import Path
     texto = (Path(__file__).resolve().parents[1] / "src/lina/nucleo/asistente.py").read_text(encoding="utf-8")
     assert "ATE.compartido(log).recuperar()" in texto and "self.atenuador = ATE.compartido(log)" in texto and "ATE.Atenuador(" not in texto
+
+
+def test_vigilar_lo_pendiente_no_reescribe_el_archivo_si_nada_cambia(tmp_path, monkeypatch):
+    """V17 (visto en la medida del 2026-12-13): con algo pendiente y sin sonar, el vigilante reescribía sonido_bajado.json cada 1,5 s."""
+    pw, a, _ = hacer(tmp_path)
+    brave = pw.nuevo("Brave")
+    a.bajar()
+    del pw.flujos[brave]
+    a.subir()
+    escrituras = []
+    monkeypatch.setattr(a, "_apuntar", lambda: escrituras.append(1))
+    for _ in range(5):
+        assert a.revisar_pendientes() is True
+    assert escrituras == []
+    pw.nuevo("Brave")
+    assert a.revisar_pendientes() is False and escrituras == [1]

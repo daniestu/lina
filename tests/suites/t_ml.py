@@ -25,6 +25,7 @@ ok(1.2<out[0]<2.4,"duración %s"%out)
 # 2) oyente con asistente falso
 class Fa:
     estado="esperando"; interrumpiendo=False; modo_privado=False; juego=False
+    espera_respuesta=True                 # V17: Lina acaba de preguntar algo (si no, no hay ventana de seguimiento)
     def __init__(s): s.ordenes=[]
     def atender_manos_libres(s,t): s.ordenes.append(t); return True
     def en_juego(s): return s.juego
@@ -51,6 +52,11 @@ frase("y ahora sube el volumen"); ok(fa.ordenes[-1]=="y ahora sube el volumen","
 n=len(fa.ordenes); frase("y otra cosa más aquí"); ok(len(fa.ordenes)==n,"solo una frase de seguimiento")
 # seguimiento caducado
 fa.estado="hablando"; alim(ruido(0.1)); fa.estado="esperando"; alim(ruido(10)); n=len(fa.ordenes); frase("sube el brillo por favor"); ok(len(fa.ordenes)==n,"seguimiento caducado")
+# V17: si lo que dijo Lina no espera respuesta (o fue «no te he entendido»), no hay ventana
+fa.espera_respuesta=False
+fa.estado="pensando"; alim(ruido(0.1)); fa.estado="hablando"; alim(ruido(0.1)); fa.estado="esperando"; alim(ruido(1.0))
+n=len(fa.ordenes); frase("y ahora sube el volumen"); ok(len(fa.ordenes)==n,"sin una pregunta de Lina no hay seguimiento")
+fa.espera_respuesta=True
 # con el atajo NO hay ventana de seguimiento
 fa.origen_voz_libre=False
 fa.estado="pensando"; alim(ruido(0.1)); fa.estado="hablando"; alim(ruido(0.1)); fa.estado="esperando"; alim(ruido(1.0))

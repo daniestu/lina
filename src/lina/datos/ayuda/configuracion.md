@@ -76,10 +76,14 @@ que no se pueden desactivar. Los perfiles se aplican encima de `politica.txt`: p
 | Ajuste | De fábrica | Qué hace |
 |---|---|---|
 | `activo` | `true` | false: apaga el manos libres (el atajo sigue funcionando siempre). |
+
+**Pausa del manos libres.** Dile «no me escuches un rato» (como lo digas: lo entiende la IA) o escribe `lina manos-libres pausa [MIN]`: durante 30 minutos, o los que digas, no reacciona a nada: su nombre solo la quita si va con una orden y la IA ve que es para ella (un «Oye Lina» suelto, o una conversación que la nombra, no) (y `lina manos-libres reanudar`). A diferencia de `activo = false`, vuelve sola.
+
+**Sin el nombre** (la ventana de `seguimiento`, o cuando dices el nombre y la orden en la misma frase), antes de hacer nada Lina pregunta a la IA si la frase va para ella o es una conversación entre personas; si no está claro, se calla. Sin el nombre solo contesta, responde a lo que te preguntó o hace lo básico (pausar, el volumen); lo que tiene efecto (poner música, recordatorios, instalar, borrar, abrir…) te pide que lo digas con su nombre.
 | `alias` | `""` | Otros nombres que también valen, separados por comas. |
 | `prefijos` | `"oye, escucha, hey, ey, eh, hola, oiga, atiende, despierta, ok, vale, oie"` | Palabras que van delante del nombre. |
 | `sin_prefijo` | `true` | true: basta con «Lina, …» al principio de la frase. |
-| `seguimiento` | `8` | Segundos tras contestarte en los que puedes seguir hablando sin repetir el nombre (0 = nunca). |
+| `seguimiento` | `8` | Segundos en los que puedes contestar sin repetir el nombre cuando Lina te ha hecho una pregunta o espera tu «sí»; tras una respuesta normal o un «no te he entendido» no hay ventana (0 = nunca). |
 | `espera_orden` | `6` | Segundos que espera tu orden si solo dices «Oye Lina» y callas. |
 | `en_juegos` | `false` | true: escucha también con un juego en primer plano. |
 | `sensibilidad` | `0.012` | Volumen mínimo para considerar que hablas. Mídelo con:  lina manos-libres nivel |
