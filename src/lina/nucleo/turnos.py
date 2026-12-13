@@ -47,7 +47,7 @@ _ACCION_EN = re.compile(r"^(?:(?:hey|ok|please|can you|could you)\s+)*(?:put on|
 HERRAMIENTAS_DE_INFORMAR = HERRAMIENTAS_META | {"buscar_web", "leer_web", "buscar_youtube", "mirar_pantalla", "ver_pantalla", "buscar_ajuste_kde",
                                                 "buscar_clave_en_binarios", "observar_config", "ver_diario", "ver_recetas", "ver_juegos", "ver_gasto",
                                                 "mis_ajustes", "ver_papelera", "usar_receta", "necesito_datos_actuales", "usar_fuente",
-                                                "mirar_contexto"}     # mirar lo copiado no es hacer nada (banco, 2026-11-19: «copiado» sin copiar pasaba)
+                                                "mirar_contexto", "sobre_mi"}     # mirar lo copiado no es hacer nada (banco, 2026-11-19: «copiado» sin copiar pasaba)
 
 
 # Para la última red de honestidad vale cualquier orden de hacer algo, no solo las que tienen reintento: «sube», «borra», «cambia», «crea», «reinicia»…

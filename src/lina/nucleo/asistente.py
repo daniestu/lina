@@ -2480,6 +2480,13 @@ class Asistente(TareaActual, MixinOrganizacion, MixinPantalla, MixinAjustes, Mix
     def _h_ver_gasto(self, nombre, args):
         return PRES.resumen()
 
+    def _h_sobre_mi(self, nombre, args):
+        """A19: lo que consta sobre Lina (capacidades sacadas de sus herramientas, límites y, si se pide, una sección de su manual). La IA la llama cuando
+        entiende que le preguntan por ella; la lista de frases de _nota_sobre_mi solo acelera (la inyecta sin gastar esta llamada)."""
+        seccion = str((args or {}).get("seccion") or "").strip() or None
+        log(f"Sobre mí: paso a la IA lo que consta{' (sección «' + seccion + '»)' if seccion else ''}")
+        return AUTO.sobre_mi(seccion, any(d["name"] == "buscar_web" for d in declaraciones_de_busqueda()))
+
     def _h_mis_ajustes(self, nombre, args):
         return self._mis_ajustes(args)
 
@@ -2527,7 +2534,7 @@ class Asistente(TareaActual, MixinOrganizacion, MixinPantalla, MixinAjustes, Mix
         "guardar_receta_interfaz": _h_guardar_receta_interfaz, "ver_pantalla": _h_ver_pantalla, "modo_privado": _h_modo_privado,
         **dict.fromkeys(("ventanas", "procesos", "servicios", "red", "energia", "pantalla", "audio", "kde_dbus", "gpu"), _h_sistema),
         "mangohud": _h_mangohud, **dict.fromkeys(("proton", "opciones_lanzamiento"), _h_steam), "ver_juegos": _h_ver_juegos, "abrir_app": _h_abrir_app,
-        "ver_gasto": _h_ver_gasto, "mis_ajustes": _h_mis_ajustes, "empezar_de_cero": _h_empezar_de_cero, "pensar_a_fondo": _h_pensar_a_fondo,
+        "ver_gasto": _h_ver_gasto, "mis_ajustes": _h_mis_ajustes, "sobre_mi": _h_sobre_mi, "empezar_de_cero": _h_empezar_de_cero, "pensar_a_fondo": _h_pensar_a_fondo,
         "alias_de_voz": _h_alias_de_voz, "ver_diario": _h_ver_diario, "deshacer_cambio": _h_deshacer_cambio,
     }
 
@@ -2627,7 +2634,9 @@ class Asistente(TareaActual, MixinOrganizacion, MixinPantalla, MixinAjustes, Mix
         return [FUE.declaracion_usar_fuente(fuentes)]
 
     def _nota_sobre_mi(self, peticion):
-        """Si preguntan por la propia Lina, su ayuda reducida va con la petición (no entra en el historial): lo decide el código, no que la IA se acuerde de consultarla."""
+        """Atajo (A19): si la frase encaja sin duda con una pregunta por la propia Lina, su ayuda reducida va ya con la petición (no entra en el historial)
+        y se ahorra la llamada a sobre_mi. Si no encaja, no decide nada: la IA tiene sobre_mi en el núcleo y la llama cuando entiende que le preguntan por
+        ella (casos reales del 2026-12-13: «¿cómo funciona tu modo privado?» y «¿puedes controlar mi impresora 3D?» no encajaban)."""
         if not G.pregunta_por_mi(peticion):
             return ""
         log("Preguntan por mí: paso a la IA lo que consta sobre lo que puedo hacer")
@@ -3509,7 +3518,7 @@ class Asistente(TareaActual, MixinOrganizacion, MixinPantalla, MixinAjustes, Mix
         return (r or SIN_RESPUESTA), "local (plan B)"
 
     # E1c: las herramientas que no cambian nada; con las reglas solo de información, cualquier otra corta el turno y se repite con todas las reglas
-    SOLO_CONSULTA = {"buscar_web", "leer_web", "usar_fuente", "necesito_datos_actuales", "mas_herramientas", "pensar_a_fondo", "ver_pantalla", "mirar_pantalla",
+    SOLO_CONSULTA = {"sobre_mi", "buscar_web", "leer_web", "usar_fuente", "necesito_datos_actuales", "mas_herramientas", "pensar_a_fondo", "ver_pantalla", "mirar_pantalla",
                      "compatibilidad_linux", "parar", "mirar_contexto",
                      "ver_juegos", "ver_gasto", "ver_diario", "procesos", "observar_config", "buscar_archivos"}
 

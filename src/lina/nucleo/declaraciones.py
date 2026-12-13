@@ -159,6 +159,11 @@ DECLARACIONES: list[dict] = [
                      "de llamarla, contesta solo con una frase corta. Si lo que quieres es COMPROBAR un valor concreto tras un cambio, usa mejor "
                      "mirar_pantalla."),
      "parameters": {"type": "object", "properties": {}}},
+    {"name": "sobre_mi",
+     "description": ("Lo que consta sobre ti (Lina): qué puedes hacer, cómo funcionas, tus modos y tu privacidad. Llámala antes de contestar cualquier "
+                     "pregunta sobre ti, la diga como la diga, y responde solo con lo que devuelva; si no consta, di que no lo sabes. Sin cargar más "
+                     "herramientas ni mirar el equipo."),
+     "parameters": {"type": "object", "properties": {"seccion": {"type": "string", "enum": [], "description": "Opcional: la sección de tu manual que viene al caso."}}}},
     {"name": "modo_privado",
      "description": ("Activa el modo privado: con él activado NO se envía ninguna captura de la pantalla del usuario. Actívalo cuando pida "
                      "privacidad («no mires mi pantalla», «modo privado», «déjame tranquilo con la pantalla»). Quitarlo NO puedes: solo lo quita el "
@@ -443,3 +448,10 @@ for _d in DECLARACIONES:
     for _p, _v in (_d.get("parameters", {}).get("properties", {}) or {}).items():
         if (_d["name"], _p) in _RECORTES_PARAMS:
             _v["description"] = _RECORTES_PARAMS[(_d["name"], _p)]
+
+# A19: las secciones que puede pedir sobre_mi salen de los manuales que van con Lina (se generan, no se escriben a mano).
+from lina.nucleo import autoconocimiento as _AUTO  # noqa: E402
+
+for _d in DECLARACIONES:
+    if _d["name"] == "sobre_mi":
+        _d["parameters"]["properties"]["seccion"]["enum"] = list(_AUTO.secciones())

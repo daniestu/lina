@@ -8,6 +8,8 @@ La IA decide qué hacer con esto (nada de frases fijas). Este módulo solo le da
     ha pulsado el atajo (no por «Oye Lina») y no se ha leído nada de fuera en esta petición. Las claves y el tope de gasto no se tocan desde aquí.
 """
 
+import re
+
 from lina.nucleo import ajustes as AJ
 from lina.nucleo import grupos as G
 from lina.nucleo import rutas as RUT
@@ -38,6 +40,36 @@ def resumen(con_busqueda=True):
     return ("PREGUNTAN POR TI. Di SOLO lo que consta aquí o en mis_ajustes (accion=ayuda; manuales con tema: " + ", ".join(manuales()) + "). Si no consta, di que no lo sabes o que "
             "no se puede: no lo supongas, no prometas nada y no inventes dónde dejar algo. Tus herramientas de siempre: " + ", ".join(siempre) + ". Por grupos: " + grupos
             + ". Límites: " + " ".join(LIMITES))
+
+
+def secciones():
+    """{«manual: título»: texto} de las secciones de primer nivel (## …) de tus manuales. A19 (2026-12-13): lo que la IA dice de cómo funciona Lina (el
+    modo privado, la privacidad, cómo se usa) sale de aquí, de la documentación que va con ella, no de su memoria."""
+    salida = {}
+    for nombre in manuales():
+        actual: str | None = None
+        lineas: list[str] = []
+        for linea in (CARPETA / f"{nombre}.md").read_text(encoding="utf-8").splitlines() + ["## "]:
+            if linea.startswith("## "):
+                if actual and any(l.strip() for l in lineas):
+                    titulo = re.sub(r"\s*\(.*\)$", "", actual)                     # sin el paréntesis del título
+                    salida[f"{nombre}: {titulo}"] = "\n".join(lineas).strip()
+                actual, lineas = linea[3:].strip(), []
+            elif actual is not None:
+                lineas.append(linea)
+    return salida
+
+
+def sobre_mi(seccion=None, con_busqueda=True):
+    """A19: lo que devuelve la herramienta sobre_mi. Siempre el resumen (lo que puedes hacer, sacado de las herramientas de verdad, y los límites); con
+    `seccion`, además esa sección de tus manuales. Una sección que no existe no se adivina: se dicen las que hay."""
+    texto = resumen(con_busqueda)
+    if not seccion:
+        return texto
+    todas = secciones()
+    if seccion in todas:
+        return texto + f"\n\nSECCIÓN «{seccion}» DE TU MANUAL (es lo que consta; no añadas nada que no esté aquí):\n{todas[seccion]}"
+    return texto + f"\n\nNo hay ninguna sección «{seccion}». Hay: {'; '.join(todas)}."
 
 
 def manuales():
