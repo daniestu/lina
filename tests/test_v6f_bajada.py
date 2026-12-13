@@ -203,7 +203,7 @@ class Pactl:
 
 def test_el_atenuador_baja_al_provisional_y_luego_mas(tmp_path, monkeypatch):
     p = Pactl()
-    monkeypatch.setattr(ATE, "leer_programas", lambda texto, propios=False: [{"id": i, "volumen": v, "app": "musica"} for i, v in p.vol.items()])
+    monkeypatch.setattr(ATE, "leer_programas", lambda texto, propios=False, **k: [{"id": i, "volumen": v, "app": "musica"} for i, v in p.vol.items()])
     at = ATE.Atenuador(nivel=20, ejecutar=p, archivo=tmp_path / "s.json", log=lambda m: None)
     at.bajar("manos libres", 50)
     assert p.vol["7"] == 30
@@ -217,7 +217,7 @@ def test_el_atenuador_baja_al_provisional_y_luego_mas(tmp_path, monkeypatch):
 
 def test_si_tocas_tu_el_volumen_no_se_baja_mas(tmp_path, monkeypatch):
     p = Pactl()
-    monkeypatch.setattr(ATE, "leer_programas", lambda texto, propios=False: [{"id": i, "volumen": v, "app": "musica"} for i, v in p.vol.items()])
+    monkeypatch.setattr(ATE, "leer_programas", lambda texto, propios=False, **k: [{"id": i, "volumen": v, "app": "musica"} for i, v in p.vol.items()])
     at = ATE.Atenuador(nivel=20, ejecutar=p, archivo=tmp_path / "s.json", log=lambda m: None)
     at.bajar("manos libres", 50)
     p.vol["7"] = 45                                                               # lo has subido tú

@@ -802,7 +802,7 @@ class Asistente(TareaActual, MixinOrganizacion, MixinPantalla, MixinAjustes, Mix
             if not ajustes.get("sonido", "bajar_al_escuchar"):
                 return
             if self.atenuador is None:
-                self.atenuador = ATE.Atenuador(log=log)
+                self.atenuador = ATE.compartido(log)            # V16: el mismo que recuperó lo pendiente al arrancar
                 atexit.register(self.atenuador.subir, todos=True)
             self.atenuador.nivel = max(0, min(100, int(ajustes.get("sonido", "volumen_al_escuchar"))))
             self.atenuador.bajar(dueno, nivel)
@@ -3772,7 +3772,7 @@ def main():
         threading.Thread(target=asistente.vigilar_mcp, daemon=True).start()
     if INT:
         threading.Thread(target=INT.activar_accesibilidad, args=(log,), daemon=True).start()   # los programas que se abran ya publicarán sus botones
-    threading.Thread(target=lambda: ATE.Atenuador(log=log).recuperar(), daemon=True).start()   # si la vez anterior se cerró con el sonido bajado, se devuelve
+    threading.Thread(target=lambda: ATE.compartido(log).recuperar(), daemon=True).start()   # si la vez anterior se cerró con el sonido bajado, se devuelve
     if ML:
         try:
             asistente.manos_libres = ML.ManosLibres(asistente, asistente.transcribir_activacion, log=log, pitido=pitido)
