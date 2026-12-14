@@ -23,7 +23,7 @@ def _decl():
 
 
 def test_sobre_mi_esta_en_el_nucleo_y_las_reglas_la_nombran():
-    assert "sobre_mi" in G.NUCLEO and "sobre_mi (antes de contestar cualquier pregunta sobre ti)" in G.REGLAS_NUCLEO
+    assert "sobre_mi" in G.NUCLEO and "sobre_mi (antes de contestar cualquier pregunta sobre ti o sobre si puedes hacer algo)" in G.REGLAS_NUCLEO
     assert "la diga como la diga" in _decl()["description"] and "si no consta, di que no lo sabes" in _decl()["description"]
 
 

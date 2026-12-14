@@ -29,9 +29,15 @@ FALLOS_CONOCIDOS = {
 }
 
 
+def entorno_de_suite(base):
+    """El entorno de una suite, sin tu sesión gráfica ni tu bus: una suite no puede hablar con tus programas ni con su accesibilidad (caso real,
+    2026-12-13: t_if lanzaba el lector de accesibilidad de verdad, que abortaba y dejaba volcados de memoria en coredumpctl)."""
+    return {k: v for k, v in base.items() if not k.startswith(("XDG_", "DBUS_", "AT_SPI")) and k not in ("DISPLAY", "WAYLAND_DISPLAY", "XAUTHORITY")}
+
+
 def _ejecutar(suite):
     with tempfile.TemporaryDirectory(prefix="suite-", dir=os.environ.get("LINA_PRUEBAS_BASE")) as casa:   # fuera de /tmp, como la del conftest
-        env = {k: v for k, v in os.environ.items() if not k.startswith("XDG_")}
+        env = entorno_de_suite(os.environ)
         os.mkdir(os.path.join(casa, "run"), 0o700)
         env.update(HOME=casa, PYTHONPATH=str(SRC) + os.pathsep + env.get("PYTHONPATH", ""), PYTHONDONTWRITEBYTECODE="1",
                    XDG_CURRENT_DESKTOP="KDE", XDG_SESSION_TYPE="wayland", XDG_RUNTIME_DIR=os.path.join(casa, "run"))
@@ -67,3 +73,9 @@ def test_suite(suite):
     if solo_fallos_conocidos(suite.name, salida):
         pytest.xfail(FALLOS_CONOCIDOS[suite.name][0])
     assert correcta, f"{suite.name}: código {codigo}, fallos {malos[:5]}, totales {finales}\n{salida[-1500:]}"
+
+
+def test_las_suites_no_ven_tu_sesion_ni_tu_bus():
+    env = entorno_de_suite({"DBUS_SESSION_BUS_ADDRESS": "unix:path=/run/user/1/bus", "DISPLAY": ":0", "WAYLAND_DISPLAY": "wayland-0", "XAUTHORITY": "/x",
+                            "AT_SPI_BUS_ADDRESS": "x", "XDG_RUNTIME_DIR": "/run/user/1", "PATH": "/usr/bin", "LANG": "es_ES.UTF-8"})
+    assert env == {"PATH": "/usr/bin", "LANG": "es_ES.UTF-8"}

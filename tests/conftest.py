@@ -113,6 +113,18 @@ def _registro_sin_modo_privado():
 
 
 @pytest.fixture(autouse=True)
+def _sin_escribir_en_el_registro_del_sistema(monkeypatch):
+    """Ninguna prueba escribe en el registro del sistema de quien las corre (caso real, 2026-12-13: cada pasada completa dejaba 10 líneas de
+    «lina-instalar» en su journal, de las pruebas que cargan el ayudante de root). Lo que se apunta queda en `syslog_de_pruebas`."""
+    import syslog
+    apuntado: list = []
+    monkeypatch.setattr(syslog, "openlog", lambda *a, **k: None)
+    monkeypatch.setattr(syslog, "syslog", lambda *a, **k: apuntado.append(a))
+    monkeypatch.setattr(syslog, "closelog", lambda *a, **k: None)
+    return apuntado
+
+
+@pytest.fixture(autouse=True)
 def _sin_buscar_en_youtube_de_verdad(monkeypatch):
     """B3: ninguna prueba busca en YouTube de verdad antes de poner música (las que lo prueban le pasan sus resultados)."""
     from lina.nucleo import reproductor

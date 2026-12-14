@@ -4,6 +4,8 @@ Lina no tiene telemetría: no envía estadísticas ni datos de uso a nadie. Lo �
 
 ## Qué se envía a la IA (Gemini, de Google, salvo que cambies de proveedor)
 
+<!-- esencial: Lo que dices va en texto al proveedor de la IA (Gemini, salvo que lo cambies), con la conversación en curso y el nombre de la ventana activa; tu voz no sale del equipo, y las capturas solo si las permites. -->
+
 - **Lo que dices, en texto.** Tu voz se convierte en texto en tu propio equipo (Whisper); el audio no se envía a ningún sitio.
 - **La conversación en curso** (tus últimas preguntas y mis respuestas), para que podamos seguir hablando de lo mismo.
 - **El nombre de la ventana activa y su programa**, para saber de qué hablas.
@@ -47,6 +49,8 @@ Con `tavily` solo se usa Tavily (y DuckDuckGo si lo enciendes); con `google`, so
 - Lo que tienes copiado o seleccionado en modo privado, por manos libres, con una ventana sensible delante o si tu gestor de contraseñas lo marca como contraseña.
 
 ## Qué hace el modo privado
+
+<!-- esencial: El modo privado no es un modo de incógnito: lo que dices sigue yendo en texto al proveedor de la IA, con la conversación. Lo que sí hace: no hay capturas de pantalla ni se mira lo que tienes copiado, no atiendo «Oye Lina», no guardo tus frases en el registro y no aprendo recetas ni apunto recuerdos nuevos. -->
 
 Se activa con «activa el modo privado» y se quita solo con el atajo, diciendo «quita el modo privado». La IA puede activarlo, pero no quitarlo. Se recuerda aunque reinicies.
 

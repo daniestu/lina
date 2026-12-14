@@ -913,8 +913,9 @@ PROMPT_JUICIO = (
     "hecho = le dice o le da a entender que lo pedido ya está hecho, conseguido o en marcha. "
     "no_conseguido = el usuario pidió HACER o conseguir algo (instalar, poner, cambiar, quitar, abrir, encontrar algo concreto…) y la respuesta le dice "
     "que no se ha podido, que no lo ha encontrado o que algo ha fallado, sin preguntarle nada. "
-    "otra = le pregunta algo, le pide que confirme o que lo compruebe, o era una pregunta o una conversación y la respuesta la contesta. "
-    "Ante la duda, otra. Responde solo con el JSON pedido.")
+    "otra = le pregunta algo, le pide que confirme o que lo compruebe, o era una pregunta o una conversación y la respuesta la contesta. También es otra "
+    "cuando el usuario pregunta si el asistente PUEDE hacer algo y la respuesta le dice que no está entre lo que sabe hacer: es un límite contado con "
+    "honestidad, no un intento que ha fallado. Ante la duda, otra. Responde solo con el JSON pedido.")
 
 
 TIMEOUT_JUICIO_MAX = 10        # bloque 3: el tope de la consulta «¿qué dice la respuesta?» cuando Google va lento

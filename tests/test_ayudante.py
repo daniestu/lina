@@ -146,3 +146,9 @@ def test_solo_biblioteca_estandar():
         elif isinstance(nodo, ast.ImportFrom):
             modulos.add((nodo.module or "").split(".")[0])
     assert modulos <= permitido, modulos - permitido
+
+
+def test_lo_que_apunta_el_ayudante_no_llega_al_registro_del_sistema_en_las_pruebas(_sin_escribir_en_el_registro_del_sistema):
+    """Caso real (2026-12-13): cada pasada completa dejaba 10 líneas de «lina-instalar» en el journal de quien corría las pruebas."""
+    LI.apuntar("instalar frobnicador")
+    assert any("instalar frobnicador" in str(a) for a in _sin_escribir_en_el_registro_del_sistema)

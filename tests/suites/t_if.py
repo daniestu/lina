@@ -186,6 +186,7 @@ INT.activar_accesibilidad=lambda log=print:None
 hechos=[]
 INT.herramienta=lambda args,ayudante=None:(hechos.append(args) or "Pulsado «x»\ncambios")
 AS.ventana_activa=lambda:"Ajustes"
+INT.contexto=lambda args,**k:{}        # el contexto de la ventana, simulado: nunca el lector de accesibilidad de verdad (abortaba y dejaba volcados)
 r=a.herramienta_interfaz({"accion":"pulsar","elemento":"1.0.0","nombre":"Aplicar"}); ok(r.startswith("Pulsado") and a.pasos_interfaz==1,"wrapper pulsa %s"%r)
 r=a.herramienta_interfaz({"accion":"pulsar","nombre":"Aplicar"}); ok("necesito" in r and a.pasos_interfaz==1,"sin id no cuenta")
 n=len(hechos); r=a.herramienta_interfaz({"accion":"pulsar","elemento":"1.0.0","nombre":"Eliminar todo"})

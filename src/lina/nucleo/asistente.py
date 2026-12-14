@@ -577,6 +577,7 @@ class Asistente(TareaActual, MixinOrganizacion, MixinPantalla, MixinAjustes, Mix
     origen_voz_libre = False      # la petición en curso viene del manos libres: NO puede confirmar acciones (solo el atajo)
     sin_nombre = False            # V17: y además sin decir el nombre (seguimiento, pidiendo algo nuevo): lo que tiene efecto pide el nombre
     falta_el_nombre = False       # V17: en esta petición se rechazó algo con efecto por no decir el nombre
+    esencial_turno = ""           # A20: lo esencial (de su manual) de lo que se preguntó sobre Lina: va tal cual al final de la respuesta
     pausa_recien_quitada = False  # V17: el nombre con una orden para Lina acaba de quitar la pausa del manos libres
     espera_respuesta = False      # V17: lo último que dijo Lina espera tu respuesta: solo entonces se abre la ventana de seguimiento sin nombre
     via_manos_libres = "nombre"   # V17: cómo llegó la última orden del manos libres (nombre, nombre_y_orden o seguimiento); lo pone el manos libres
@@ -1248,6 +1249,7 @@ class Asistente(TareaActual, MixinOrganizacion, MixinPantalla, MixinAjustes, Mix
         self.origen_voz_libre = origen in (ORIGEN_VOZ_LIBRE, ORIGEN_SIN_NOMBRE)
         self.sin_nombre = origen == ORIGEN_SIN_NOMBRE                      # V17: lo que tiene efecto pide el nombre
         self.falta_el_nombre = False                                      # V17: y se rechazó algo por eso en esta petición
+        self.esencial_turno = ""                                          # A20: lo esencial de lo que se consultó con sobre_mi
         self.origen_texto = origen == ORIGEN_TEXTO
         self.ejecutor.origen = origen                                    # para retomarla con el mismo si pasa a segundo plano
         crono = crono or TIE.Cronometro()
@@ -2575,6 +2577,9 @@ class Asistente(TareaActual, MixinOrganizacion, MixinPantalla, MixinAjustes, Mix
         entiende que le preguntan por ella; la lista de frases de _nota_sobre_mi solo acelera (la inyecta sin gastar esta llamada)."""
         seccion = str((args or {}).get("seccion") or "").strip() or None
         log(f"Sobre mí: paso a la IA lo que consta{' (sección «' + seccion + '»)' if seccion else ''}")
+        esencial = AUTO.esenciales().get(seccion or "", "")
+        if esencial:
+            self.esencial_turno = esencial                 # A20: va tal cual al final de la respuesta (asegurar_honestidad_final)
         return AUTO.sobre_mi(seccion, any(d["name"] == "buscar_web" for d in declaraciones_de_busqueda()))
 
     def _h_pausar_manos_libres(self, nombre, args):
@@ -2771,6 +2776,10 @@ class Asistente(TareaActual, MixinOrganizacion, MixinPantalla, MixinAjustes, Mix
         texto = self._atribucion_real(self._sin_negar_internet(self._avisar_fuente_sin_anadir(self._aclarar_fuente(self._honestidad_de_lo_hecho(texto)))))
         texto = self._con_lo_que_trae_el_aur(texto)
         texto = self._no_contradice_lo_comprobado(texto)
+        if getattr(self, "esencial_turno", ""):
+            # A20: lo esencial de lo consultado con sobre_mi (lo que no garantiza, sus límites), tal cual lo escribe su manual: un resumen no lo pierde
+            log("Sobre mí: añado lo esencial de lo consultado, tal cual consta en el manual")
+            texto = (texto.rstrip() + " " + self.esencial_turno).strip()
         return self._avisar_fecha_pasada(self._aviso_de_fallo_de_busqueda(texto))
 
     _RECONOCE_FALLO = re.compile(r"\bno (?:he podido|lo he podido|he encontrado|lo he encontrado|he conseguido|puedo (?:confirmar|comprobar)|tengo ese dato)|"
@@ -3287,7 +3296,9 @@ class Asistente(TareaActual, MixinOrganizacion, MixinPantalla, MixinAjustes, Mix
         elif (not obst and not pide and not self.ejecutor.duda and modo != "profundo" and not self.ejecutor.pendientes
                 and "?" not in str(respuesta)
                 and sin_efecto(self.acciones_turno, lambda c: H.clasificar(c)[0] == "lectura")[0]
+                and not any(n == "sobre_mi" for n, _, _ in (self.acciones_turno or []))
                 and self._juicio(str(self.pregunta_pura or pregunta), str(respuesta)) == "no_conseguido"):
+            # A20: si en esta petición se consultó lo que consta de Lina (sobre_mi), un «no puedo» se apoya en eso: no es un fracaso que arreglar a fondo
             # P2: no consta nada hecho y la respuesta dice que no lo ha conseguido (lo entiende la IA, no una lista de frases): otra estrategia, a fondo
             obst = f"lo que pidió el usuario («{str(getattr(self, 'pregunta_pura', '') or pregunta)[:150]}») no se ha conseguido; la respuesta fue: «{str(respuesta)[:200]}»"
             log("La respuesta dice que no lo ha conseguido (lo entiende la IA): reintento a fondo con otra estrategia")
@@ -3656,6 +3667,8 @@ class Asistente(TareaActual, MixinOrganizacion, MixinPantalla, MixinAjustes, Mix
             return False
         if nombre == "ejecutar_comando":
             return H.clasificar(str((args or {}).get("comando", "")))[0] != "lectura"
+        if str((args or {}).get("accion") or "") in ACCIONES_DE_CONSULTA.get(nombre, ()):
+            return False                               # A20: listar no cambia nada (un hecho de los argumentos, no de las palabras del usuario)
         return True
 
     def _por_que_no_responde_gemini(self):
@@ -3842,6 +3855,7 @@ ORIGEN_ATAJO, ORIGEN_VOZ_LIBRE, ORIGEN_TEXTO = "atajo", "voz_libre", "texto"
 ORIGEN_SIN_NOMBRE = "sin_nombre"      # V17: manos libres sin decir el nombre (seguimiento) y pidiendo algo nuevo: menos poderes que con el nombre
 CONTROL_SIN_NOMBRE = {"volumen", "silencio", "reproduccion"}            # V17: las órdenes directas que valen sin el nombre (control básico)
 PERMITIDAS_SIN_NOMBRE = {"parar", "audio", "pausar_manos_libres"}
+ACCIONES_DE_CONSULTA = {"mcp_servidores": {"listar"}, "recordatorios": {"listar"}, "notas": {"buscar", "leer", "listar"}}   # A20: las acciones de una herramienta que solo miran
 VIAS_CON_CONSULTA = {"seguimiento", "nombre_y_orden", "en_pausa"}       # V17: las que pasan por «¿va para mí?»; tras el pitido («nombre»), no       # V17: herramientas con efecto que valen sin el nombre (control básico)
 
 

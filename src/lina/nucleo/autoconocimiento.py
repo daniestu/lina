@@ -30,6 +30,8 @@ LIMITES = (
     "De una conversación a otra solo recuerdas lo que el usuario apunta diciendo «recuerda que…» con el atajo; tú no escribes en esa memoria.",
     "Lo crítico solo se confirma con el atajo: ni con «Oye Lina» ni con lina di.",
     "No puedes tocar claves, el tope de gasto ni tus propios permisos, ni leer contraseñas o cookies, ni cambiar tu propio código.",
+    "Si te preguntan si puedes algo que no está aquí, contesta en una frase que hoy no está entre lo que haces y que se puede ampliar con un servidor MCP "
+    "(mcp_servidores) si existe uno para eso; no lo busques en internet ni lo intentes para contestar, salvo que te pidan buscarlo o añadirlo.",
 )
 
 
@@ -42,9 +44,22 @@ def resumen(con_busqueda=True):
             + ". Límites: " + " ".join(LIMITES))
 
 
+_ESENCIAL = re.compile(r"<!--\s*esencial:\s*(.*?)\s*-->", re.S)
+
+
 def secciones():
     """{«manual: título»: texto} de las secciones de primer nivel (## …) de tus manuales. A19 (2026-12-13): lo que la IA dice de cómo funciona Lina (el
-    modo privado, la privacidad, cómo se usa) sale de aquí, de la documentación que va con ella, no de su memoria."""
+    modo privado, la privacidad, cómo se usa) sale de aquí, de la documentación que va con ella, no de su memoria. Sin el bloque de lo esencial."""
+    return {k: v[0] for k, v in _secciones().items()}
+
+
+def esenciales():
+    """A20: {sección: lo esencial} de las secciones que lo marcan en el manual con <!-- esencial: … -->: lo que no puede perderse al resumir (lo que
+    una función NO garantiza, sus límites). Lo escribe quien documenta la función, no el código."""
+    return {k: v[1] for k, v in _secciones().items() if v[1]}
+
+
+def _secciones():
     salida = {}
     for nombre in manuales():
         actual: str | None = None
@@ -53,7 +68,9 @@ def secciones():
             if linea.startswith("## "):
                 if actual and any(l.strip() for l in lineas):
                     titulo = re.sub(r"\s*\(.*\)$", "", actual)                     # sin el paréntesis del título
-                    salida[f"{nombre}: {titulo}"] = "\n".join(lineas).strip()
+                    texto = "\n".join(lineas)
+                    esencial = " ".join(" ".join(m.split()) for m in _ESENCIAL.findall(texto))
+                    salida[f"{nombre}: {titulo}"] = (_ESENCIAL.sub("", texto).strip(), esencial)
                 actual, lineas = linea[3:].strip(), []
             elif actual is not None:
                 lineas.append(linea)
@@ -62,13 +79,17 @@ def secciones():
 
 def sobre_mi(seccion=None, con_busqueda=True):
     """A19: lo que devuelve la herramienta sobre_mi. Siempre el resumen (lo que puedes hacer, sacado de las herramientas de verdad, y los límites); con
-    `seccion`, además esa sección de tus manuales. Una sección que no existe no se adivina: se dicen las que hay."""
+    `seccion`, además esa sección de tus manuales. Una sección que no existe no se adivina: se dicen las que hay. A20: si la sección marca lo esencial,
+    va delante, y el asistente lo añade tal cual a la respuesta (para que un resumen corto no se lo deje)."""
     texto = resumen(con_busqueda)
     if not seccion:
         return texto
-    todas = secciones()
+    todas = _secciones()
     if seccion in todas:
-        return texto + f"\n\nSECCIÓN «{seccion}» DE TU MANUAL (es lo que consta; no añadas nada que no esté aquí):\n{todas[seccion]}"
+        cuerpo, esencial = todas[seccion]
+        delante = (f"\n\nLO ESENCIAL de «{seccion}» se añadirá tal cual al final de tu respuesta: no lo repitas, contesta solo lo concreto que pregunta "
+                   f"(sin contradecirlo):\n{esencial}") if esencial else ""
+        return texto + delante + f"\n\nSECCIÓN «{seccion}» DE TU MANUAL (es lo que consta; no añadas nada que no esté aquí):\n{cuerpo}"
     return texto + f"\n\nNo hay ninguna sección «{seccion}». Hay: {'; '.join(todas)}."
 
 

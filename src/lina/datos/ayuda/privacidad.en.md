@@ -4,6 +4,8 @@ Lina has no telemetry: she sends no statistics or usage data to anyone. The only
 
 ## What is sent to the AI (Gemini, from Google, unless you change provider)
 
+<!-- esencial: What you say goes as text to the AI provider (Gemini, unless you change it), with the ongoing conversation and the name of the active window; your voice never leaves the computer, and screenshots only if you allow them. -->
+
 - **What you say, as text.** Your voice is turned into text on your own computer (Whisper); the audio is not sent anywhere.
 - **The current conversation** (your latest questions and my answers), so we can keep talking about the same thing.
 - **The name of the active window and its program**, to know what you are talking about.
@@ -47,6 +49,8 @@ With `tavily` only Tavily is used (and DuckDuckGo if you turn it on); with `goog
 - What you have copied or selected in private mode, by hands-free, with a sensitive window in front or if your password manager marks it as a password.
 
 ## What private mode does
+
+<!-- esencial: Private mode is not an incognito mode: what you say still goes as text to the AI provider, with the conversation. What it does: no screenshots and no reading what you copied, no «Hey Lina», your sentences are not kept in the log, and no new recipes or memories are saved. -->
 
 Turn it on with «activa el modo privado»; only you can turn it off, with the shortcut, saying «quita el modo privado». The AI can turn it on but not off. It is remembered across restarts.
 
