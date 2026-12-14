@@ -260,3 +260,39 @@ def test_sin_nombre_lo_que_tiene_efecto_no_insiste_y_pide_el_nombre_en_una_frase
     herramientas.pedir_profundo = herramientas.obstaculo = ""
     herramientas._cerrar_receta_interfaz = lambda ok: None
     assert herramientas._insistir_si_hace_falta("x", "m", "rapido", "p", None, [], "s") == ("x", "m")
+
+
+# ---------------------------------------------------------------- 2026-12-14: tras el pitido, sin consulta
+def test_tras_el_pitido_la_orden_va_directa_sin_consulta(lina):
+    """«Oye Lina» → pitido → orden: haber esperado el pitido es la señal de que la llamas a propósito (decisión del mantenedor, 2026-12-14)."""
+    lina._con_claves = MagicMock(side_effect=AssertionError("tras el pitido no hay consulta"))
+    funcion, *args = lina._destino_manos_libres("un pasito", 0, "nombre")
+    assert funcion == lina._atender and args[-1] == A.ORIGEN_VOZ_LIBRE
+    funcion(*args)
+    assert lina.atendidas == [("un pasito", A.ORIGEN_VOZ_LIBRE)]
+
+
+@pytest.mark.parametrize("via", ["seguimiento", "nombre_y_orden", "en_pausa"])
+def test_solo_sin_nombre_con_nombre_y_orden_juntos_o_en_pausa_hay_consulta(lina, via):
+    assert lina._destino_manos_libres("pon música", 0, via)[0] == lina._atender_si_va_para_mi
+    assert A.VIAS_CON_CONSULTA == {"seguimiento", "nombre_y_orden", "en_pausa"}
+
+
+def test_tras_el_pitido_una_frase_sin_sentido_va_a_lina_sin_consulta(tmp_path):
+    """Se atiende como cualquier orden suya (la IA la juzga con sus redes de siempre); el manos libres no la filtra por las palabras."""
+    ml, a, t = oyente(tmp_path, ["Oye Lina", "zapita zapita zapita"])
+    ml.tratar_frase(AUDIO)
+    ml.tratar_frase(AUDIO)
+    assert a.ordenes == [("zapita zapita zapita", "nombre")]
+
+
+def test_en_pausa_un_nombre_suelto_ni_pita_ni_espera_orden(tmp_path, pausa):
+    """En la pausa no hay pitido: el camino «Oye Lina» → pitido → orden no existe. Para salir: nombre y orden juntos (con la consulta), «reanuda»
+    con el atajo, `lina manos-libres reanudar` o que pase el tiempo."""
+    pitidos = []
+    ml, a, t = oyente(tmp_path, ["Oye Lina", "pon música"])
+    ml.pitido = pitidos.append
+    ML.pausar(10)
+    ml.tratar_frase(AUDIO)
+    ml.tratar_frase(AUDIO)
+    assert pitidos == [] and ml.modo is None and a.ordenes == [] and ML.pausa_activa(pausa) is not None

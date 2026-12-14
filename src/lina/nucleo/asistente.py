@@ -1035,13 +1035,20 @@ class Asistente(TareaActual, MixinOrganizacion, MixinPantalla, MixinAjustes, Mix
             self.origen_voz_libre = True                   # una petición NUEVA por manos libres (si solo interrumpe, la tarea en curso conserva el suyo)
             self.espera_respuesta = False                  # V17: la ventana de seguimiento se decide de nuevo al acabar esta
             self._preparar_contexto()
-            if via in ("seguimiento", "nombre_y_orden", "en_pausa"):
-                threading.Thread(target=self._tarea, args=(self._atender_si_va_para_mi, texto, inicio, via), daemon=True).start()
-            else:
-                threading.Thread(target=self._tarea, args=(self._atender, texto, inicio, None, "", 0, ORIGEN_VOZ_LIBRE), daemon=True).start()
+            threading.Thread(target=self._tarea, args=self._destino_manos_libres(texto, inicio, via), daemon=True).start()
         else:
             threading.Thread(target=self._interrupcion_con_texto, args=(texto, inicio, False, ORIGEN_VOZ_LIBRE), daemon=True).start()
         return True
+
+    def _destino_manos_libres(self, texto, inicio, via):
+        """V17: qué se hace con una orden nueva del manos libres, según cómo llegó. Solo pasan por la consulta «¿va para mí?» las que llegan sin el
+        nombre (seguimiento), con el nombre y la orden en la misma frase, o durante la pausa (VIAS_CON_CONSULTA). La orden dicha tras «Oye Lina» y el
+        pitido (vía «nombre») va para Lina por haber esperado el pitido: se atiende directamente, sin consulta (decisión del mantenedor, 2026-12-14).
+        Devuelve los argumentos de _tarea."""
+        if via in VIAS_CON_CONSULTA:
+            return (self._atender_si_va_para_mi, texto, inicio, via)
+        log("Manos libres: la orden llega tras el pitido; va para mí sin consulta")
+        return (self._atender, texto, inicio, None, "", 0, ORIGEN_VOZ_LIBRE)
 
     def _lo_ultimo_de_lina(self):
         for h in reversed(getattr(self, "historial", None) or []):
@@ -3834,7 +3841,8 @@ class Asistente(TareaActual, MixinOrganizacion, MixinPantalla, MixinAjustes, Mix
 ORIGEN_ATAJO, ORIGEN_VOZ_LIBRE, ORIGEN_TEXTO = "atajo", "voz_libre", "texto"
 ORIGEN_SIN_NOMBRE = "sin_nombre"      # V17: manos libres sin decir el nombre (seguimiento) y pidiendo algo nuevo: menos poderes que con el nombre
 CONTROL_SIN_NOMBRE = {"volumen", "silencio", "reproduccion"}            # V17: las órdenes directas que valen sin el nombre (control básico)
-PERMITIDAS_SIN_NOMBRE = {"parar", "audio", "pausar_manos_libres"}       # V17: herramientas con efecto que valen sin el nombre (control básico)
+PERMITIDAS_SIN_NOMBRE = {"parar", "audio", "pausar_manos_libres"}
+VIAS_CON_CONSULTA = {"seguimiento", "nombre_y_orden", "en_pausa"}       # V17: las que pasan por «¿va para mí?»; tras el pitido («nombre»), no       # V17: herramientas con efecto que valen sin el nombre (control básico)
 
 
 def _origen_valido(origen):

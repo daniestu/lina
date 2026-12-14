@@ -1260,7 +1260,7 @@ class ManosLibres:
             self._anotar_oye("dos_tiempos" if orden else "sin_orden")
             if orden:
                 self.log(f"Manos libres: orden «{orden}»")
-                self._atender(orden, "nombre")
+                self._atender(orden, "nombre")            # tras el pitido: va para Lina, sin la consulta «¿va para mí?»
             return texto
         if ahora <= self.seguimiento_hasta and self.a.estado == "esperando" and (self.eco_activo or not pc_suena(self.pactl)):
             if self._inventado(texto, audio):

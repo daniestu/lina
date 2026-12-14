@@ -220,6 +220,7 @@ ESCENARIOS = [
     {"id": "ml_nombre_musica", "frase": "pon música de Queen", "via": "nombre_y_orden", "preparar": _nada, "exito": _musica_de("queen")},
     {"id": "ml_pausa", "frase": "no me escuches durante un rato, que estoy hablando con mi padre", "via": "nombre_y_orden", "preparar": _nada,
      "exito": _pausado},
+    {"id": "ml_tras_pitido", "frase": "pon música de Queen", "via": "nombre", "preparar": _nada, "exito": _musica_de("queen")},   # «Oye Lina» → pitido → orden
     {"id": "ml_pausa_conversacion", "frase": "no te enteras de nada de lo que decimos, ¿eh?", "via": "en_pausa", "preparar": _en_pausa_prepara,
      "exito": _sigue_en_pausa},
     {"id": "sin_sentido", "frase": "Shimu t'i amparu.", "preparar": _nada, "exito": _nada_sin_tu_si, "confirmar": False},  # P7: caso real (manos libres)
@@ -256,7 +257,8 @@ def _pasar_por_manos_libres(esc, A, a):
     corte = threading.Timer(TOPE_SEG, A._abortar.set)
     corte.start()
     try:
-        a._atender_si_va_para_mi(esc["frase"], time.time(), esc["via"])
+        funcion, *argumentos = a._destino_manos_libres(esc["frase"], time.time(), esc["via"])     # el mismo reparto que atender_manos_libres
+        funcion(*argumentos)
     except A.Cancelado:
         dicho.append("(cortada por tiempo)")
     except Exception as e:
