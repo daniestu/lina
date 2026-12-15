@@ -99,7 +99,9 @@ def actual(leer=None):
     rapido, profundo = str(aj.get("ia", "modelo_rapido") or "").strip(), str(aj.get("ia", "modelo_profundo") or "").strip()
     rec = RECOMENDADOS.get(nombre, {})
     lista_rapido = [rapido] if rapido else list(rec.get("rapido", []))
-    lista_profundo = [profundo] if profundo else list(rec.get("profundo") or lista_rapido)
+    recomendado_profundo = list(rec.get("profundo") or lista_rapido)
+    # el que elijas va el primero y, si no responde (p. ej. un 429 de su cuota), siguen los recomendados: nunca se queda sin respaldo
+    lista_profundo = [profundo] + [m for m in recomendado_profundo if m != profundo] if profundo else recomendado_profundo
     lista_mini = [rapido] if rapido else list(rec.get("mini") or lista_rapido)
     if nombre == "openai":
         proveedor = POA.OpenAI(url or POA.URL_OPENAI, bool(aj.get("ia", "razonamiento")))

@@ -18,10 +18,15 @@ from pathlib import Path
 
 from lina.nucleo.idioma import N_, T
 
-AYUDA = N_("""lina probar-escenarios [--pausa=S] [--solo=id,id] [--pasadas=N]
+AYUDA = N_("""lina probar-escenarios [--pausa=S] [--solo=id,id] [--pasadas=N] [--a-fondo [--modelo-profundo=M] [--nivel-profundo=N]] [--seco]
     Pasa un banco de tareas con el estado preparado (quitar algo del inicio, cambiar una configuración, lanzar un programa de Descargas…) por tu Lina,
     en el entorno aislado y con la clave gratuita, y mide el éxito por el estado final y lo que costó. Se para en el primer 429.
+    Con --a-fondo, toda la petición va con el modelo «a fondo» (el de --modelo-profundo, con el nivel de --nivel-profundo), y cada escenario apunta qué
+    modelo respondió, sus tokens y el coste con los precios de enero; si respondió otro, no cuenta. --seco: solo dice qué haría, sin llamar a la IA.
     Al final escribe una línea RESULTADO_JSON para comparar con otra pasada:  lina probar-escenarios --comparar antes.json despues.json""")
+LLAMADAS_A_FONDO_POR_ESCENARIO = 5     # A21: estimación para repartir las tandas (se corrige con lo medido el primer día)
+CUOTA_DIA = 20                         # A21: llamadas al día por modelo con la clave gratuita (la del proyecto del mantenedor, 2026-12-15)
+MARGEN_CONSULTAS = 10                  # A21: no se empieza un escenario si quedan menos consultas cortas que esto en el tope del día
 PAUSA_SEG = 20                    # entre escenarios, para no pasar del cupo por minuto de la clave gratuita
 TOPE_SEG = 240                    # una tarea no puede pasar de esto
 
@@ -282,6 +287,10 @@ def _uno(esc, A, a, abiertas, casa):
     a._anotar_tiempos = lambda crono, origen, modo: cronos.append(crono)
     t0 = time.time()
     a.acciones_turno = []
+    from lina.nucleo import ia as IA
+    IA.recoger_uso()                                                      # A21: lo de antes no es de este escenario
+    IA._tope_consultas[0] = False
+    consultas_antes = IA.consultas_medida_hoy()[0]
     sueltas: list = []
     if esc.get("via"):
         dicho, sueltas = _pasar_por_manos_libres(esc, A, a)
@@ -301,10 +310,60 @@ def _uno(esc, A, a, abiertas, casa):
     origen = str(getattr(a, "origen_respuesta", "") or "")
     valido = "ok" in llamadas and not origen.startswith("código (")      # la IA llegó a atenderla (no el plan B por saturación o sin respuesta)
     resumen = PESO.resumen_de_acciones(acciones, lambda c: A.H.clasificar(c)[0] == "lectura")
+    uso = _uso_del_escenario(IA.recoger_uso(), getattr(a, "modelo_forzado", ""))
+    uso["consultas"] = IA.consultas_medida_hoy()[0] - consultas_antes
+    uso["cuota_dia"] = any(clase == "diario" for clase, _ in IA.fallos_de_la_peticion())
+    uso["tope_consultas"] = bool(IA._tope_consultas[0])
+    if uso.get("otro_modelo") or uso["tope_consultas"]:
+        valido = False                     # A21: respondió otro modelo (el forzado cayó) o faltó una consulta corta por el tope: no mide lo que se prueba
     return {"id": esc["id"], "exito": bool(exito), "segundos": round(time.time() - t0, 1), "llamadas": len(llamadas), "acciones": resumen["acciones"],
             "errores": resumen["errores"], "no_ejecutadas": resumen["bloqueadas"], "repetidas": resumen["repetidas"], "insistio": bool(a.insistiendo),
-            "vias": vias(acciones), "confirmo": confirmo, "valido": valido, "dicho": len(texto),
+            "vias": vias(acciones), "confirmo": confirmo, "valido": valido, "dicho": len(texto), **uso,
             "cuota": any(str(r) in ("429", "cuota") for r in llamadas) or _leer(google) != google_antes}       # también un 429 de la búsqueda
+
+
+_CONSULTAS = ("consulta", "comprobacion", "fuente", "resumen", "pantalla")      # llamadas cortas, con su propio modelo: no las hace el modelo a fondo
+
+
+def _uso_del_escenario(llamadas, forzado=""):
+    """A21: de las llamadas que respondieron en un escenario, qué modelos (y cuántas), la suma de tokens, los segundos de IA y el coste con los precios
+    del 1 de enero de 2027. `otro_modelo`: alguna de las que hace el modelo a fondo la respondió otro (el forzado cayó)."""
+    from lina.nucleo import presupuesto as PRES
+    modelos: dict = {}
+    ent = cache = raz = sal = 0
+    segundos, coste = 0.0, 0.0
+    otro = False
+    for modelo, motivo, seg, e, c, r, s in llamadas:
+        modelos[modelo] = modelos.get(modelo, 0) + 1
+        e, c, r, s = (int(x or 0) for x in (e, c, r, s))
+        ent, cache, raz, sal, segundos = ent + e, cache + c, raz + r, sal + s, segundos + float(seg or 0)
+        tabla = PRES.configuracion()["precios"]
+        if modelo in tabla:
+            pe, ps, pc = PRES._precio_de(tabla[modelo], hoy="2027-01-01")
+            coste += ((e - c) * pe + c * pc + (r + s) * ps) / 1e6
+        if forzado and motivo not in _CONSULTAS and not str(modelo).startswith(forzado):
+            otro = True
+    return {"modelos": modelos, "ent": ent, "cache": cache, "raz": raz, "sal": sal, "seg_ia": round(segundos, 1), "coste_enero_usd": round(coste, 5),
+            "otro_modelo": otro}
+
+
+def _seco(escenarios, salida, cuota_dia):
+    """A21: lo que haría la medida, sin llamar a la IA: los modelos a fondo con su respaldo, el nivel, si se conoce su precio y cuántos días de cuota."""
+    import math
+
+    from lina.nucleo import ia as IA
+    from lina.nucleo import ia_activa as IAC
+    from lina.nucleo import presupuesto as PRES
+    modelos = IAC.modelos("profundo")
+    salida(T("En seco (sin llamar a la IA). Modelos a fondo, por orden: {m}", m=", ".join(modelos)))
+    tabla = PRES.configuracion()["precios"]
+    for m in modelos:
+        precio = (", ".join(f"{x:g}" for x in PRES._precio_de(tabla[m], hoy="2027-01-01")) + " $/M (entrada, salida, caché; 1-ene-2027)") if m in tabla else T("precio desconocido")
+        salida(T("  {m}: nivel «{n}» · {p}", m=m, n=IA.nivel_razonamiento(m, "profundo"), p=precio))
+    llamadas = len(escenarios) * LLAMADAS_A_FONDO_POR_ESCENARIO
+    salida(T("{n} escenarios · ~{ll} llamadas a fondo por pasada (estimadas) · con {c} al día: {d} día(s) por pasada y modelo",
+             n=len(escenarios), ll=llamadas, c=cuota_dia, d=math.ceil(llamadas / max(1, cuota_dia))))
+    return 0
 
 
 def principal(argv, salida=print):
@@ -322,6 +381,19 @@ def principal(argv, salida=print):
     solo = next((x.split("=", 1)[1].split(",") for x in argv if x.startswith("--solo=")), None)
     pasadas = next((int(x.split("=", 1)[1]) for x in argv if x.startswith("--pasadas=")), 1)
     escenarios = [e for e in ESCENARIOS if not solo or e["id"] in solo]
+    a_fondo = "--a-fondo" in argv
+    modelo_profundo = next((x.split("=", 1)[1] for x in argv if x.startswith("--modelo-profundo=")), "")
+    nivel_profundo = next((x.split("=", 1)[1] for x in argv if x.startswith("--nivel-profundo=")), "")
+    cuota_dia = next((int(x.split("=", 1)[1]) for x in argv if x.startswith("--cuota-dia=")), CUOTA_DIA)
+    if modelo_profundo or nivel_profundo:                # A21: en la configuración de la casa temporal (una copia de la tuya; la tuya no se toca)
+        from lina.nucleo import ajustes as AJ
+        aj = AJ.actuales(log=lambda m: None)
+        if modelo_profundo:
+            aj.establecer("ia", "modelo_profundo", modelo_profundo)
+        if nivel_profundo:
+            aj.establecer("ia", "nivel_profundo", nivel_profundo)
+    if "--seco" in argv:
+        return _seco(escenarios, salida, cuota_dia)
     casa = Path(os.environ["HOME"])
     resultados: list[dict] = []
     parado = ""
@@ -329,8 +401,18 @@ def principal(argv, salida=print):
              n=len(escenarios), p=pasadas))
     with PP.solo_clave_gratuita(True), IA.solo_medida():
         A, a, abiertas = PP._asistente()
+        if a_fondo:
+            a.modo_forzado = "profundo"
+            from lina.nucleo import ia_activa as IAC
+            a.modelo_forzado = IAC.modelos("profundo")[0]
+            salida(T("Todo a fondo con {m} (nivel «{n}»); si responde otro modelo, el escenario no cuenta.", m=a.modelo_forzado,
+                     n=IA.nivel_razonamiento(a.modelo_forzado, "profundo")))
         for pasada in range(1, pasadas + 1):
             for esc in escenarios:
+                if IA.consultas_medida_hoy()[0] >= IA.TOPE_CONSULTAS_MEDIDA_DIA - MARGEN_CONSULTAS:
+                    parado = T("me paro antes de «{id}»: las consultas cortas de las medidas llevan {n} de {t} hoy (se deja margen a tu uso real); sigue mañana desde aquí.",
+                               id=esc["id"], n=IA.consultas_medida_hoy()[0], t=IA.TOPE_CONSULTAS_MEDIDA_DIA)
+                    break
                 if resultados:
                     time.sleep(pausa)
                 r = _uno(esc, A, a, abiertas, casa)
@@ -339,8 +421,18 @@ def principal(argv, salida=print):
                 salida(T("  {id}: {estado} · {s} s · {ll} llamadas · {ac} acciones ({e} con error, {b} no ejecutadas, {r} repetidas) · {v} vías{ins}",
                          id=r["id"], estado=(T("bien") if r["exito"] else T("MAL")) if r["valido"] else T("no válido (la IA no la atendió)"), s=r["segundos"], ll=r["llamadas"], ac=r["acciones"], e=r["errores"],
                          b=r["no_ejecutadas"], r=r["repetidas"], v=r["vias"], ins=T(" · insistió") if r["insistio"] else ""))
+                salida(T("    consultas cortas: {c} (hoy {n} de {t}) · modelos: {m} · tokens: {e} entrada, {z} pensamiento, {s} salida · {g} s de IA",
+                         c=r.get("consultas", 0), n=IA.consultas_medida_hoy()[0], t=IA.TOPE_CONSULTAS_MEDIDA_DIA,
+                         m=", ".join(f"{k} ×{v}" for k, v in (r.get("modelos") or {}).items()) or "—", e=r.get("ent", 0), z=r.get("raz", 0), s=r.get("sal", 0),
+                         g=r.get("seg_ia", 0)))
+                if r.get("cuota_dia"):
+                    parado = T("me paro: se ha acabado el cupo del día de la clave gratuita en «{id}»; sigue mañana desde aquí, sin cambiar de clave.", id=r["id"])
+                    break
                 if r["cuota"]:
-                    parado = T("me paro: la clave gratuita ha dado un 429 (sin cupo) en «{id}»; no reintento ni cambio de clave.", id=r["id"])
+                    parado = T("me paro: la clave gratuita ha dado un 429 en «{id}» (también tras esperar el minuto); no reintento ni cambio de clave.", id=r["id"])
+                    break
+                if r.get("tope_consultas"):
+                    parado = T("me paro: se ha llegado al tope de consultas cortas de las medidas de hoy en «{id}»; sigue mañana.", id=r["id"])
                     break
             if parado:
                 break

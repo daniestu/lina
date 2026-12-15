@@ -182,12 +182,25 @@ def _observar_gratuita(clave, r=None):
 
 
 def _apuntar_fallo(modelo, clave, clase):
+    _caida[0] = (modelo, clase)
     _clase_pausa[_id_pausa(modelo, clave)] = clase
     _fallos_peticion.append((clase, PRES.nombre_de(clave)))
 
 
 def empezar_peticion():
     _fallos_peticion.clear()
+    _caida[0] = None
+
+
+_caida: list = [None]          # (modelo, motivo) del último que no respondió en esta petición: el siguiente que responda lo apunta («tras»)
+_uso_medida: list = []         # (modelo que respondió, motivo, segundos, entrada, en caché, pensamiento, salida) de cada llamada; lo recoge el banco
+
+
+def recoger_uso():
+    """Las llamadas que respondieron desde la última vez (para el banco de escenarios); las deja a cero."""
+    with _cerrojo_llamadas:
+        hechas, _uso_medida[:] = list(_uso_medida), []
+    return hechas
 
 
 def fallos_de_la_peticion():
@@ -522,10 +535,40 @@ _ultima_respuesta: list = [None]                             # V5a: (segundos, t
 MOTIVOS_RESPUESTA = ("normal", "a_fondo", "hechos", "reintento")   # V5a: las llamadas que escriben la respuesta (no el revisor, ni resúmenes, ni consultas)
 
 
+# A21: en las medidas, la cuota gratuita del proyecto del mantenedor (2026-12-15): 5 peticiones por minuto en gemini-4-hydrogen y gemini-3.8-flash,
+# 15 en gemini-3.5-flash-lite. Las llamadas de una medida se espacian por debajo de eso.
+INTERVALO_MEDIDA_SEG = {"gemini-4-hydrogen": 15.0, "gemini-3.8-flash": 15.0}
+INTERVALO_MEDIDA_OTROS_SEG = 5.0
+_ultima_por_modelo: dict = {}
+
+
+def _espaciar_en_medida(modelo):
+    if not en_medida():
+        return
+    intervalo = next((v for k, v in INTERVALO_MEDIDA_SEG.items() if str(modelo).startswith(k)), INTERVALO_MEDIDA_OTROS_SEG)
+    falta = _ultima_por_modelo.get(modelo, -1e9) + intervalo - time.monotonic()
+    if falta > 0:
+        _dormir(falta)
+    _ultima_por_modelo[modelo] = time.monotonic()
+
+
+def _es_429_por_minuto(r):
+    return isinstance(r, PROV.ErrorIA) and r.estado == 429 and clase_de_fallo(r) != "diario"
+
+
 def _turno_medido(proveedor, clave, modelo, *args, **kwargs):
-    """proveedor.turno, apuntando cuánto tardó y cómo acabó («ok», el código HTTP, «red»…). Solo números: nunca el contenido."""
+    """proveedor.turno, apuntando cuánto tardó y cómo acabó («ok», el código HTTP, «red»…). Solo números: nunca el contenido. A21: dentro de una medida,
+    las llamadas se espacian según la cuota por minuto y un 429 por minuto se espera y se reintenta una vez, con la misma clave (el del día, no)."""
+    _espaciar_en_medida(modelo)
     t0 = time.monotonic()
     r = proveedor.turno(clave, modelo, *args, **kwargs)
+    if en_medida() and _es_429_por_minuto(r):
+        espera = min(max(float(r.espera or 60.0), 1.0), 65.0)
+        log(f"{modelo}: 429 por minuto en la medida: espero {espera:.0f} s y lo reintento una vez, con la misma clave")
+        _dormir(espera + 1)
+        _ultima_por_modelo[modelo] = time.monotonic()
+        t0 = time.monotonic()
+        r = proveedor.turno(clave, modelo, *args, **kwargs)
     segundos = time.monotonic() - t0
     resultado = "ok" if not isinstance(r, PROV.ErrorIA) else ("red" if r.tipo == "red" else str(r.estado or r.tipo))
     with _cerrojo_llamadas:
@@ -534,7 +577,19 @@ def _turno_medido(proveedor, clave, modelo, *args, **kwargs):
             _llamadas.append((round(segundos, 3), resultado))
         if es_texto_de_respuesta(r, _motivo_fijo[0] or _motivo_actual.get()):
             _ultima_respuesta[0] = (round(segundos, 3), _tokens_de_salida(r), 1 if _grupo_actual.get() == "profundo" else 0)
-    _apuntar_llamada(clave, modelo, args, kwargs, r, segundos, resultado)
+    tras = ""
+    if resultado == "ok":
+        real = getattr(r, "modelo_real", None) or modelo
+        caida, _caida[0] = _caida[0], None
+        if caida and caida[0] != modelo:
+            tras = f"{caida[0]}:{caida[1]}"[:40]
+            log(f"{real} responde tras caer {caida[0]} ({caida[1]})")
+        uso = getattr(r, "uso", None) or {}
+        with _cerrojo_llamadas:
+            if en_medida() and len(_uso_medida) < 500:                     # solo dentro de una medida (el banco lo recoge con recoger_uso)
+                _uso_medida.append((real, _motivo_fijo[0] or _motivo_actual.get(), round(segundos, 3), uso.get("promptTokenCount"),
+                                    uso.get("cachedContentTokenCount"), uso.get("thoughtsTokenCount"), uso.get("candidatesTokenCount")))
+    _apuntar_llamada(clave, modelo, args, kwargs, r, segundos, resultado, tras)
     return r
 
 
@@ -627,7 +682,7 @@ def huella_principio(sistema, herramientas):
     return len(prefijo), hashlib.sha256(prefijo.encode("utf-8")).hexdigest()[:8]
 
 
-def _apuntar_llamada(clave, modelo, args, kwargs, r, segundos, resultado):
+def _apuntar_llamada(clave, modelo, args, kwargs, r, segundos, resultado, tras=""):
     """La línea de esta llamada en llamadas_ia.jsonl (V4a): tokens, tiempo, tamaño y huella del principio. Si registrar_tiempos está apagado, nada.
     Nunca estorba a la llamada."""
     try:
@@ -645,7 +700,8 @@ def _apuntar_llamada(clave, modelo, args, kwargs, r, segundos, resultado):
                 del _huellas[min(_huellas, key=lambda h: _huellas[h])]
         repite = ahora - antes if antes is not None and ahora - antes < TIE.REPITE_SEG else None
         TIE.apuntar_llamada(TIE.registro_llamada(getattr(r, "modelo_real", None) or modelo, resultado, segundos, uso=getattr(r, "uso", None), pref=pref,
-                                                 conv=conv, huella=huella, repite=repite, pago=PRES.nombre_de(clave) == "pago", motivo=_motivo_fijo[0] or _motivo_actual.get()))
+                                                 conv=conv, huella=huella, repite=repite, pago=PRES.nombre_de(clave) == "pago", motivo=_motivo_fijo[0] or _motivo_actual.get(),
+                                                 tras=tras))
     except Exception as e:
         log(f"Llamadas a la IA: no he podido apuntarla ({e!r})")
 
@@ -677,12 +733,49 @@ def recoger_ultima_respuesta():
     return ultima
 
 
+TOPE_CONSULTAS_MEDIDA_DIA = 100        # A21: las consultas cortas de las medidas, al día: la cuota de flash-lite (500) es también la de tu uso real
+ARCHIVO_CONSULTAS_MEDIDA = "consultas_medida.json"     # {"mes": día, "consultas": n}; el entorno aislado lo copia dentro y lo devuelve
+_tope_consultas: list = [False]
+
+
+def consultas_medida_hoy():
+    """Cuántas consultas cortas llevan hoy las medidas (y el archivo de donde sale)."""
+    from lina.nucleo import rutas as RUT
+    ruta = RUT.DATOS / ARCHIVO_CONSULTAS_MEDIDA
+    try:
+        d = json.loads(ruta.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        d = {}
+    hoy = time.strftime("%Y-%m-%d")
+    return (int(d.get("consultas", 0) or 0) if d.get("mes") == hoy else 0), ruta
+
+
+def _contar_consulta_de_medida():
+    """A21: en una medida, cada consulta corta cuenta para el tope del día. False si ya se ha llegado (y no se hace)."""
+    if not en_medida():
+        return True
+    n, ruta = consultas_medida_hoy()
+    if n >= TOPE_CONSULTAS_MEDIDA_DIA:
+        _tope_consultas[0] = True
+        log(f"Consulta corta de la medida: ya van {n} de {TOPE_CONSULTAS_MEDIDA_DIA} hoy; no la hago (para dejar margen a tu uso real)")
+        return False
+    try:
+        ruta.parent.mkdir(parents=True, exist_ok=True)
+        ruta.write_text(json.dumps({"mes": time.strftime("%Y-%m-%d"), "consultas": n + 1}), encoding="utf-8")
+    except OSError:
+        pass
+    log(f"Consulta corta de la medida: {n + 1} de {TOPE_CONSULTAS_MEDIDA_DIA} hoy")
+    return True
+
+
 def _pedir_corto(proveedor, clave, modelo, sistema, mensajes, etiqueta, *, intentos, degradar=(), timeout, pausar_en_red=True, **ajustes):
     """Una petición corta a UN modelo. Si da 400 se van quitando los ajustes opcionales de `degradar` (uno por intento).
     Devuelve la Respuesta o None (con el motivo ya anotado en el registro; los fallos de cuota y de servidor dejan el modelo en pausa)."""
     degradar = list(degradar)
     motivo = ("resumen" if etiqueta.startswith("resumir") else "pantalla" if etiqueta == "mirar la pantalla" else
               "comprobacion" if "se cumplió" in etiqueta else "fuente" if "la fuente encaja" in etiqueta else "consulta")
+    if not _contar_consulta_de_medida():
+        return None
     for intento in range(intentos):
         with motivo_llamada(motivo):
             r = _turno_medido(proveedor, clave, modelo, sistema, mensajes, timeout=timeout, **ajustes)
@@ -751,10 +844,11 @@ def ver_imagen(clave, imagen, pregunta, sistema, json_salida=False, modelos=None
 
 
 def nivel_razonamiento(modelo, modo):
-    """Nivel de 'thinkingLevel' de Gemini 3. Rápido: lo mínimo que admite cada modelo (Flash-Lite admite 'minimal'; Flash
-    normal no, y su mínimo es 'low'). A fondo: 'high' en los dos."""
+    """Nivel de 'thinkingLevel' de Gemini 3 y 4. Rápido: lo mínimo que admite cada modelo (Flash-Lite admite 'minimal'; Flash
+    normal no, y su mínimo es 'low'). A fondo: `ia.nivel_profundo` (auto = 'high', como siempre); nunca 'minimal', que Gemini 4 rechaza con un 400."""
     if modo == "profundo":
-        return "high"
+        nivel = str(AJ.actuales(log=lambda m: None).get("ia", "nivel_profundo") or "auto")
+        return nivel if nivel in ("low", "medium", "high", "xhigh") else "high"
     return "minimal" if "lite" in modelo else "low"
 
 

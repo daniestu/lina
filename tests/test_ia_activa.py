@@ -37,7 +37,8 @@ def test_por_defecto_es_gemini_con_los_modelos_de_siempre(aj):
 
 def test_gemini_con_modelo_propio(aj):
     poner(aj, modelo_rapido="gemini-x", modelo_profundo="gemini-y")
-    assert IAC.modelos("rapido") == ["gemini-x"] and IAC.modelos("mini") == ["gemini-x"] and IAC.modelos("profundo") == ["gemini-y"]
+    assert IAC.modelos("rapido") == ["gemini-x"] and IAC.modelos("mini") == ["gemini-x"]
+    assert IAC.modelos("profundo") == ["gemini-y", "gemini-3.8-flash", "gemini-3.5-flash-lite"]     # A21: el tuyo delante y, detrás, el respaldo de siempre
 
 
 def test_anthropic_trae_modelos_recomendados_y_pide_clave(aj):

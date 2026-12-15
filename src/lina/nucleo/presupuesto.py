@@ -38,6 +38,7 @@ EN_MEDIDA = [False]                   # dentro de ia.solo_medida(): lo de pago v
 _FLASH_38 = [(None, 0.75, 3.75, 0.075), ("2027-01-01", 1.50, 7.50, 0.15)]        # Google lo sube el 1 de enero de 2027
 PRECIOS_DEFECTO: dict[str, list] = {      # dólares por millón de tokens: (desde, entrada, salida —con el razonamiento—, entrada en caché)
     "gemini-3.8-flash": _FLASH_38, "gemini-3.7-flash": _FLASH_38, "gemini-3.6-flash": _FLASH_38,
+    "gemini-4-hydrogen": [(None, 1.50, 7.50, 0.075)],                                # precio de 2026-12; la escritura en caché ×1,25 desde el 12-ene-2027
     "gemini-3.5-flash": [(None, 1.50, 9.00, 0.15)], "gemini-3.5-flash-lite": [(None, 0.30, 2.50, 0.03)],
     "gemini-3.1-flash-lite": [(None, 0.25, 1.50, 0.025)], "gemini-3-flash-preview": [(None, 0.50, 3.00, 0.05)],
     "gemini-3.1-pro-preview": [(None, 2.00, 12.00, 0.20)],

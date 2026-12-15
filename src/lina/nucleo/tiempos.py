@@ -49,7 +49,7 @@ DIAS_ESCUCHA = 14
 
 ARCHIVO_LLAMADAS = RUT.ESTADO / "llamadas_ia.jsonl"
 MAX_LINEAS_LLAMADAS = 5000
-CAMPOS_LLAMADA = ("dia", "modelo", "res", "seg", "ent", "cache", "sal", "raz", "pref", "conv", "huella", "repite", "pago", "motivo")
+CAMPOS_LLAMADA = ("dia", "modelo", "res", "seg", "ent", "cache", "sal", "raz", "pref", "conv", "huella", "repite", "pago", "motivo", "tras")
 # Por qué se llamó a la IA, de esta lista y nada más: separa los reintentos de las llamadas normales al mirar la caché y el coste.
 MOTIVOS = ("normal", "a_fondo", "hechos", "reintento", "pantalla", "comprobacion", "consulta", "resumen", "fuente", "medida", "otro")
 REPITE_SEG = 300                     # el mismo principio en menos de esto: la caché debería aprovecharlo
@@ -467,7 +467,7 @@ def principal_escucha(argv, salida=print, archivo=None, hoy=None):
 
 
 # ======================= llamadas a la IA y caché (V4a) =======================
-def registro_llamada(modelo, res, seg, uso=None, pref=0, conv=0, huella="", repite=None, pago=False, hoy=None, motivo="normal"):
+def registro_llamada(modelo, res, seg, uso=None, pref=0, conv=0, huella="", repite=None, pago=False, hoy=None, motivo="normal", tras=""):
     """La línea de una llamada: el modelo, cómo acabó y números. Nunca texto de la petición ni de las instrucciones (de ellas, solo el tamaño y la huella)."""
     uso = uso if isinstance(uso, dict) else {}
 
@@ -481,6 +481,8 @@ def registro_llamada(modelo, res, seg, uso=None, pref=0, conv=0, huella="", repi
             reg[campo] = entero(k)
     if repite is not None:
         reg["repite"] = round(float(repite), 1)
+    if tras:
+        reg["tras"] = str(tras)[:40]          # el modelo que no respondió antes que este en la misma petición, y por qué («gemini-4-hydrogen:diario»)
     return reg
 
 

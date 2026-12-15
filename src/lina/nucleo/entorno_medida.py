@@ -47,6 +47,7 @@ ERROR_VIGIA = 7
 DE_TU_USO = ("acciones.log", "llamadas_ia.jsonl", "tiempos.jsonl", "escuchas.jsonl", "diario/", "avisos.json", "recordatorios.json", "gasto.json",
              "busqueda_google.json", "aviso_busqueda", "comprobaciones_fuente.jsonl", "probar-oye/")
 CUENTAS = (("gasto.json", ("medidas_usd", "llamadas_medida")), ("tavily.json", ("medida",)))     # los contadores de las medidas: el padre suma lo nuevo
+CUENTAS_DEL_DIA = ("consultas_medida.json",)      # A21: contadores por día que solo escriben las medidas: entra una copia y vuelve entera
 AYUDA_PROBAR = N_("""lina probar-entorno
     Comprueba, sin IA y sin gastar nada, que el entorno aislado de las medidas no toca nada tuyo: dentro intenta bajar el volumen con una orden
     directa, aprender una receta, escribir en tu carpeta, abrir una página y usar sudo, y el vigía mira tu sistema antes y después.""")
@@ -190,6 +191,18 @@ def _sumar_cuentas(casa_datos, real_datos, antes):
         tmp.replace(ruta)
 
 
+def _devolver_cuentas_del_dia(casa_datos, real_datos):
+    """A21: los contadores del día de las medidas vuelven enteros (dentro empezaron con una copia de los tuyos)."""
+    for nombre in CUENTAS_DEL_DIA:
+        origen = casa_datos / nombre
+        if origen.is_file():
+            destino = real_datos / nombre
+            tmp = destino.with_name(destino.name + ".tmp")
+            shutil.copyfile(origen, tmp)
+            os.chmod(tmp, 0o600)
+            tmp.replace(destino)
+
+
 def preparar_casa(raiz, real_config, real_datos, real_estado=None):
     """La casa temporal: carpetas, la sesión vacía, tu config.toml copiado, recetas vacías y los contadores de las medidas. → (casa, contadores)."""
     casa = Path(raiz) / "casa"
@@ -203,6 +216,9 @@ def preparar_casa(raiz, real_config, real_datos, real_estado=None):
         shutil.copyfile(Path(real_config) / "config.toml", casa / ".config/lina/config.toml")
     if real_estado and (Path(real_estado) / "busqueda_google.json").is_file():       # (P5) lo que ya sabe tu Lina: con qué claves no funciona la
         shutil.copyfile(Path(real_estado) / "busqueda_google.json", casa / ".local/state/lina/busqueda_google.json")   # búsqueda de Google (no la reprueba: sin un 429 de más)
+    for nombre in CUENTAS_DEL_DIA:
+        if (Path(real_datos) / nombre).is_file():
+            shutil.copyfile(Path(real_datos) / nombre, casa / ".local/share/lina" / nombre)
     contadores = {}
     for nombre, _ in CUENTAS:
         origen = Path(real_datos) / nombre
@@ -253,6 +269,7 @@ def relanzar(orden, argv, salida=print, ejecutar=subprocess.run, obtener=None, v
         tocados = [k for k, a, d in VIG.diferencias(huellas_antes, _huellas(mis_datos)) if not any(u in k for u in DE_TU_USO)]
         de_uso = [k for k, a, d in VIG.diferencias(huellas_antes, _huellas(mis_datos)) if any(u in k for u in DE_TU_USO)]
         _sumar_cuentas(casa / ".local/share/lina", Path(RUT.DATOS), contadores)
+        _devolver_cuentas_del_dia(casa / ".local/share/lina", Path(RUT.DATOS))
         _devolver(orden, argv, entradas, casa, Path(RUT.ESTADO), salida)
         malo = False
         if cambios:

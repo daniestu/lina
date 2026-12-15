@@ -122,7 +122,8 @@ ESQUEMA: dict = {
         "proveedor": ("gemini", "opcion", ("gemini", "openai", "anthropic"), N_("Con qué IA habla Lina: gemini (por defecto, con clave gratuita), anthropic, o openai "
                       "(OpenAI y todo lo compatible: OpenRouter, Groq, Mistral, Ollama, LM Studio, un servidor de tu empresa…). Mira y cambia con:  lina ia")),
         "modelo_rapido": ("", "texto", None, N_("Modelo para el día a día. Vacío: el que recomienda Lina (con «openai» hay que indicarlo; los ves con:  lina ia modelos).")),
-        "modelo_profundo": ("", "texto", None, N_("Modelo para el modo «a fondo». Vacío: el recomendado, o el rápido si no hay uno recomendado.")),
+        "modelo_profundo": ("", "texto", None, N_("Modelo para el modo «a fondo». Vacío: el recomendado, o el rápido si no hay uno recomendado. Si lo pones, va el primero y, si no responde, siguen los recomendados.")),
+        "nivel_profundo": ("auto", "opcion", ("auto", "low", "medium", "high", "xhigh"), N_("Cuánto piensa el modelo en el modo «a fondo» (Gemini 3 y 4): auto (de fábrica, high), low, medium, high o xhigh.")),
         "url_base": ("", "texto", None, N_("Solo con «openai»: dirección del servicio si no es OpenAI, p. ej. http://localhost:11434/v1 (Ollama). En local no hace falta clave.")),
         "razonamiento": (False, "bool", None, N_("Solo con «openai»: true si el modelo es de razonamiento (o3, gpt-5…) y admite indicar cuánto pensar.")),
         "busqueda": ("auto", "opcion", ("auto", "tavily", "google", "ninguna"), N_("Búsqueda en internet para lo que cambia (resultados, horarios, noticias, «ponme el partido»): "

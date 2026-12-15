@@ -580,6 +580,7 @@ class Asistente(TareaActual, MixinOrganizacion, MixinPantalla, MixinAjustes, Mix
     esencial_turno = ""           # A20: lo esencial (de su manual) de lo que se preguntó sobre Lina: va tal cual al final de la respuesta
     pausa_recien_quitada = False  # V17: el nombre con una orden para Lina acaba de quitar la pausa del manos libres
     espera_respuesta = False      # V17: lo último que dijo Lina espera tu respuesta: solo entonces se abre la ventana de seguimiento sin nombre
+    modo_forzado = ""             # A21: el modo de TODA la petición, forzado por una medida (lina probar-escenarios --a-fondo); vacío en el uso real
     via_manos_libres = "nombre"   # V17: cómo llegó la última orden del manos libres (nombre, nombre_y_orden o seguimiento); lo pone el manos libres
     origen_texto = False          # la petición en curso viene de «lina di»: como el atajo, pero NO confirma acciones ni sube el tope de gasto
     canal_salida = None           # con «lina di»: a dónde va lo que diría (la terminal); None = solo la voz
@@ -1350,6 +1351,8 @@ class Asistente(TareaActual, MixinOrganizacion, MixinPantalla, MixinAjustes, Mix
         else:
             modo, motivo_modo, pista_a_fondo = self._modo_y_pista(*self.elegir_modo(self.pregunta_pura))
             nota_sistema += pista_a_fondo
+            if self.modo_forzado:                                   # solo lo pone una medida (probar-escenarios --a-fondo): toda la petición con ese modo
+                modo, motivo_modo = self.modo_forzado, "forzado por la medida"
             if modo == "rapido" and self._hechos_al_caso():         # explicar qué pasó pide razonar, no contestar de corrido
                 modo, motivo_modo = "profundo", "preguntas por lo que ha pasado"
         self.ultimo_modo = modo

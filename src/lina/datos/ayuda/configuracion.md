@@ -134,7 +134,8 @@ dices, así que por voz exige el atajo (o se hace en la terminal).
 |---|---|---|
 | `proveedor` | `"gemini"` | `gemini`, `anthropic` u `openai` (OpenAI y todo lo compatible: OpenRouter, Groq, Mistral, Ollama, LM Studio, un servidor de tu empresa…). |
 | `modelo_rapido` | `""` | Modelo para el día a día. Vacío: el recomendado (con `openai` hay que indicarlo; los ves con `lina ia modelos`). |
-| `modelo_profundo` | `""` | Modelo para el modo «a fondo». Vacío: el recomendado, o el rápido si no hay recomendado. |
+| `modelo_profundo` | `""` | Modelo para el modo «a fondo». Vacío: el recomendado, o el rápido si no hay recomendado. Si lo pones, va el primero y, si no responde, siguen los recomendados. |
+| `nivel_profundo` | `"auto"` | Cuánto piensa el modelo en el modo «a fondo» (Gemini 3 y 4): auto (high), low, medium, high o xhigh. Lo rápido no cambia. |
 | `url_base` | `""` | Solo con `openai`: dirección del servicio si no es OpenAI, p. ej. `http://localhost:11434/v1` (Ollama). En local no hace falta clave. |
 | `razonamiento` | `false` | Solo con `openai`: `true` si el modelo es de razonamiento y admite indicar cuánto pensar. |
 | `busqueda` | `"auto"` | Búsqueda en internet para lo que cambia (resultados, horarios, noticias, «ponme el partido»). `auto` (de fábrica): la de Google dentro de Gemini si tienes clave de pago con saldo, Tavily si tienes clave (`lina clave tavily`, gratis) y, si no dan nada, Wikipedia y algunas wikis de juegos; sin Tavily ni clave de pago no hay noticias, precios ni horarios. `tavily`: solo Tavily (sin clave, no hay búsqueda). `google`: solo la de Gemini, con clave de pago. `ninguna`: Lina responde con lo que sabe y no avisa de que falta; «búscalo igualmente» busca como `auto` en esa petición. Quien ya tenía `tavily`, `google` o `ninguna` escrito en su `config.toml` lo conserva; `lina doctor` explica qué implica. Lo encontrado se reutiliza 12 minutos. Se aplica en la siguiente petición, sin reiniciar. |
