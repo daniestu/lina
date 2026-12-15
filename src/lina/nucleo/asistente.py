@@ -3104,6 +3104,8 @@ class Asistente(TareaActual, MixinOrganizacion, MixinPantalla, MixinAjustes, Mix
             extra = ({"timeout": TIMEOUT_PRIMERA_CLAVE} if hay_otra and modo_claves == "rapido" and "timeout" not in kwargs and PRES.nombre_de(clave) == "gratis"
                      else {})
             extra["hay_otra_clave"] = hay_otra                    # A8b: ante un 429 de la gratuita, no se espera si se puede pasar a la de pago
+            if self.modo_forzado == "profundo" and modo_claves == "profundo" and "timeout" not in kwargs:
+                extra["timeout"] = TIMEOUT_PENSAR_A_FONDO          # A21: la medida forzada a fondo espera cada respuesta lo que el uso real al pensar a fondo
             with grupo_llamada(modo_claves):                       # V5a: el modo de verdad de esta llamada (a fondo o rápido)
                 r = preguntar_ia(proveedor, clave, modelo, *args, **kwargs, **extra)  # type: ignore[misc]  # reenvía *args y **kwargs tal cual: mypy no sabe que no se pisan
             if r:

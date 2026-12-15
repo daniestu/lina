@@ -196,6 +196,16 @@ _caida: list = [None]          # (modelo, motivo) del último que no respondió 
 _uso_medida: list = []         # (modelo que respondió, motivo, segundos, entrada, en caché, pensamiento, salida) de cada llamada; lo recoge el banco
 
 
+_fallos_medida: list = []      # A21: (modelo, resultado) de las llamadas que no respondieron dentro de una medida: 503, «red» (sin respuesta a tiempo)…
+
+
+def recoger_fallos():
+    """Las llamadas que no respondieron desde la última vez, dentro de una medida (para el banco: fiabilidad, aparte de la calidad); las deja a cero."""
+    with _cerrojo_llamadas:
+        hechos, _fallos_medida[:] = list(_fallos_medida), []
+    return hechos
+
+
 def recoger_uso():
     """Las llamadas que respondieron desde la última vez (para el banco de escenarios); las deja a cero."""
     with _cerrojo_llamadas:
@@ -578,6 +588,10 @@ def _turno_medido(proveedor, clave, modelo, *args, **kwargs):
         if es_texto_de_respuesta(r, _motivo_fijo[0] or _motivo_actual.get()):
             _ultima_respuesta[0] = (round(segundos, 3), _tokens_de_salida(r), 1 if _grupo_actual.get() == "profundo" else 0)
     tras = ""
+    if resultado != "ok" and en_medida():
+        with _cerrojo_llamadas:
+            if len(_fallos_medida) < 500:
+                _fallos_medida.append((modelo, resultado))
     if resultado == "ok":
         real = getattr(r, "modelo_real", None) or modelo
         caida, _caida[0] = _caida[0], None

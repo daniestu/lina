@@ -182,3 +182,63 @@ def test_la_medida_puede_forzar_toda_la_peticion_a_fondo_y_el_uso_real_no():
     assert A.Asistente.modo_forzado == ""
     import inspect
     assert 'if self.modo_forzado:' in inspect.getsource(A.Asistente._atender)
+
+
+# ---------------------------------------------------------------- (5) tras la primera tanda (2026-12-15): 40 s por llamada y fiabilidad aparte
+def _asistente_falso(monkeypatch, forzado):
+    from lina.nucleo import asistente as A
+    pedidas = []
+    monkeypatch.setattr(A, "preguntar_ia", lambda proveedor, clave, modelo, *a, **k: pedidas.append(k) or "respuesta")
+    monkeypatch.setattr(A.IAC, "actual", lambda *a, **k: SimpleNamespace(proveedor="gemini"))
+    yo = SimpleNamespace(modo_forzado=forzado, paso_guion=0, _claves=lambda modo: ["G"])
+    return A, yo, pedidas
+
+
+def test_la_medida_forzada_a_fondo_espera_40_s_como_pensar_a_fondo(monkeypatch):
+    A, yo, pedidas = _asistente_falso(monkeypatch, "profundo")
+    A.Asistente._gemini(yo, "profundo", "gemini-4-hydrogen", "sistema", [])
+    assert pedidas[-1]["timeout"] == A.TIMEOUT_PENSAR_A_FONDO == 40
+    A.Asistente._gemini(yo, "profundo", "gemini-4-hydrogen", "sistema", [], timeout=90)
+    assert pedidas[-1]["timeout"] == 90                                                    # un plazo puesto (insistir) se respeta
+    A.Asistente._gemini(yo, "mini", "gemini-3.5-flash-lite", "sistema", [])
+    assert "timeout" not in pedidas[-1]                                                    # las consultas cortas, como siempre
+
+
+def test_en_el_uso_real_no_cambia_la_espera(monkeypatch):
+    A, yo, pedidas = _asistente_falso(monkeypatch, "")
+    A.Asistente._gemini(yo, "profundo", "gemini-3.8-flash", "sistema", [])
+    assert "timeout" not in pedidas[-1]
+
+
+def test_los_fallos_de_servidor_se_cuentan_aparte(medida):
+    IA.recoger_fallos()
+    saturado = ErrorIA("servidor", 503, "error 503 UNAVAILABLE | high demand", None)
+    IA._turno_medido(_proveedor(saturado), "G", "gemini-4-hydrogen", "s", [])
+    IA._turno_medido(_proveedor(saturado), "G", "gemini-3.8-flash", "s", [])
+    IA._turno_medido(_proveedor(SimpleNamespace(uso={}, modelo_real=None)), "G", "gemini-3.5-flash-lite", "s", [])
+    fallos = PE._fallos_de_servidor(IA.recoger_fallos())
+    assert fallos == {"gemini-4-hydrogen": {"503": 1}, "gemini-3.8-flash": {"503": 1}} and IA.recoger_fallos() == []
+    total = PE.total_fallos([{"fallos_servidor": fallos}, {"fallos_servidor": {"gemini-4-hydrogen": {"503": 2, "red": 1}}}])
+    assert total == {"gemini-4-hydrogen": {"503": 3, "red": 1}, "gemini-3.8-flash": {"503": 1}}
+    assert PE._texto_fallos(total) == "gemini-4-hydrogen 503×3 red×1, gemini-3.8-flash 503×1" and PE._texto_fallos({}) == "—"
+
+
+def test_comparar_da_la_fiabilidad_aparte_y_no_cuenta_lo_no_valido(tmp_path):
+    def pasada(ruta, exito, valido, fallos):
+        ruta.write_text("RESULTADO_JSON: " + json.dumps({"resultados": [
+            {"id": "x", "exito": exito, "valido": valido, "llamadas": 4, "acciones": 1, "errores": 0, "repetidas": 0, "insistio": False, "segundos": 9,
+             "fallos_servidor": fallos},
+            {"id": "y", "exito": True, "valido": True, "llamadas": 4, "acciones": 1, "errores": 0, "repetidas": 0, "insistio": False, "segundos": 9}]}))
+        return str(ruta)
+    dicho = []
+    codigo = PE.comparar([pasada(tmp_path / "a.txt", True, True, {}), pasada(tmp_path / "b.txt", False, False, {"gemini-4-hydrogen": {"503": 2}})], dicho.append)
+    assert codigo == 0 and "Escenarios válidos en las dos pasadas: 1" in dicho                # el 503 no es una regresión
+    assert any("fiabilidad" in d and "gemini-4-hydrogen 503×2" in d for d in dicho)
+
+
+def test_si_google_satura_al_modelo_probado_la_tanda_para():
+    h503 = {"gemini-4-hydrogen": {"503": 1}, "gemini-3.8-flash": {"503": 3}}
+    assert PE.saturado("gemini-4-hydrogen", True, h503)
+    assert not PE.saturado("gemini-4-hydrogen", False, h503)                                    # tras el 503 respondió el mismo: sigue
+    assert not PE.saturado("gemini-4-hydrogen", True, {"gemini-4-hydrogen": {"red": 1}})        # sin respuesta a tiempo no es saturación
+    assert not PE.saturado("", True, h503)

@@ -289,6 +289,7 @@ def _uno(esc, A, a, abiertas, casa):
     a.acciones_turno = []
     from lina.nucleo import ia as IA
     IA.recoger_uso()                                                      # A21: lo de antes no es de este escenario
+    IA.recoger_fallos()
     IA._tope_consultas[0] = False
     consultas_antes = IA.consultas_medida_hoy()[0]
     sueltas: list = []
@@ -312,6 +313,8 @@ def _uno(esc, A, a, abiertas, casa):
     resumen = PESO.resumen_de_acciones(acciones, lambda c: A.H.clasificar(c)[0] == "lectura")
     uso = _uso_del_escenario(IA.recoger_uso(), getattr(a, "modelo_forzado", ""))
     uso["consultas"] = IA.consultas_medida_hoy()[0] - consultas_antes
+    uso["fallos_servidor"] = _fallos_de_servidor(IA.recoger_fallos())
+    uso["saturado"] = saturado(getattr(a, "modelo_forzado", ""), uso.get("otro_modelo"), uso["fallos_servidor"])
     uso["cuota_dia"] = any(clase == "diario" for clase, _ in IA.fallos_de_la_peticion())
     uso["tope_consultas"] = bool(IA._tope_consultas[0])
     if uso.get("otro_modelo") or uso["tope_consultas"]:
@@ -320,6 +323,35 @@ def _uno(esc, A, a, abiertas, casa):
             "errores": resumen["errores"], "no_ejecutadas": resumen["bloqueadas"], "repetidas": resumen["repetidas"], "insistio": bool(a.insistiendo),
             "vias": vias(acciones), "confirmo": confirmo, "valido": valido, "dicho": len(texto), **uso,
             "cuota": any(str(r) in ("429", "cuota") for r in llamadas) or _leer(google) != google_antes}       # también un 429 de la búsqueda
+
+
+def _fallos_de_servidor(fallos):
+    """A21: por modelo, cuántas llamadas no respondieron y por qué ({"gemini-4-hydrogen": {"503": 2, "red": 1}}). Es fiabilidad, no calidad: un
+    escenario en el que el modelo probado no llegó a responder no cuenta como regresión (no es válido), pero esto se suma para la decisión."""
+    cuenta: dict = {}
+    for modelo, resultado in fallos:
+        por = cuenta.setdefault(str(modelo), {})
+        por[str(resultado)] = por.get(str(resultado), 0) + 1
+    return cuenta
+
+
+def _texto_fallos(fallos):
+    return ", ".join(f"{m} " + " ".join(f"{k}×{v}" for k, v in sorted(por.items())) for m, por in fallos.items()) or "—"
+
+
+def saturado(forzado, otro_modelo, fallos):
+    """A21: ¿Google no atendió al modelo probado (503) y respondió otro? Entonces la tanda para ese día (lo pidió el mantenedor el 2026-12-15)."""
+    return bool(forzado and otro_modelo and any(m.startswith(forzado) and "503" in por for m, por in fallos.items()))
+
+
+def total_fallos(resultados):
+    """A21: la suma de fallos de servidor de una pasada, por modelo y tipo."""
+    total: dict = {}
+    for r in resultados:
+        for m, por in (r.get("fallos_servidor") or {}).items():
+            for k, v in por.items():
+                total.setdefault(m, {})[k] = total.get(m, {}).get(k, 0) + v
+    return total
 
 
 _CONSULTAS = ("consulta", "comprobacion", "fuente", "resumen", "pantalla")      # llamadas cortas, con su propio modelo: no las hace el modelo a fondo
@@ -425,6 +457,7 @@ def principal(argv, salida=print):
                          c=r.get("consultas", 0), n=IA.consultas_medida_hoy()[0], t=IA.TOPE_CONSULTAS_MEDIDA_DIA,
                          m=", ".join(f"{k} ×{v}" for k, v in (r.get("modelos") or {}).items()) or "—", e=r.get("ent", 0), z=r.get("raz", 0), s=r.get("sal", 0),
                          g=r.get("seg_ia", 0)))
+                salida(T("    fiabilidad (no cuenta como calidad): {f}", f=_texto_fallos(r.get("fallos_servidor") or {})))
                 if r.get("cuota_dia"):
                     parado = T("me paro: se ha acabado el cupo del día de la clave gratuita en «{id}»; sigue mañana desde aquí, sin cambiar de clave.", id=r["id"])
                     break
@@ -434,11 +467,16 @@ def principal(argv, salida=print):
                 if r.get("tope_consultas"):
                     parado = T("me paro: se ha llegado al tope de consultas cortas de las medidas de hoy en «{id}»; sigue mañana.", id=r["id"])
                     break
+                if r.get("saturado"):
+                    parado = T("me paro: Google no atendió al modelo probado en «{id}» (503, alta demanda) y respondió otro; sigue otro día desde aquí.", id=r["id"])
+                    break
             if parado:
                 break
     if parado:
         salida(parado)
     salida(resumen_texto(resultados))
+    if any(r.get("fallos_servidor") for r in resultados):
+        salida(T("Fiabilidad de la pasada (llamadas sin respuesta, aparte de la calidad): {f}", f=_texto_fallos(total_fallos(resultados))))
     salida("RESULTADO_JSON: " + json.dumps({"resultados": resultados, "parado": bool(parado)}, ensure_ascii=False))
     return 3 if parado else 0
 
@@ -477,8 +515,11 @@ def comparar(argv, salida=print):
     antes = [r for r in antes if (r["id"], r.get("pasada", 1)) in validos]       # solo los escenarios válidos en las dos pasadas
     despues = [r for r in despues if (r["id"], r.get("pasada", 1)) in validos]
     salida(T("Escenarios válidos en las dos pasadas: {n}", n=len(validos)))
+    fiabilidad = [(T("antes"), _texto_fallos(total_fallos(_cargar(argv[0])))), (T("después"), _texto_fallos(total_fallos(_cargar(argv[1]))))]
     for nombre, rs in ((T("antes"), antes), (T("después"), despues)):
         salida(f"{nombre}: " + resumen_texto(rs))
+    for nombre, f in fiabilidad:                                          # A21: de todas las pasadas, también las no válidas
+        salida(T("{n}, fiabilidad (llamadas sin respuesta): {f}", n=nombre, f=f))
     a, d = resumir(antes), resumir(despues)
     if not a or not d:
         return 2
